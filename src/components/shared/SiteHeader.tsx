@@ -20,8 +20,7 @@ const NAV: { href: string; label: string; icon: IconName }[] = [
  */
 export function SiteHeader({ account }: { account: ReactNode }) {
   const pathname = usePathname();
-  const hydrated = useHydrated();
-  const { plan, favorites, loaded, requestRandom } = useSaved();
+  const { plan, favorites, loaded, randomizerEnabled, requestRandom } = useSaved();
   const planCount = Object.keys(plan).length;
   const favoriteCount = Object.keys(favorites).length;
 
@@ -49,7 +48,13 @@ export function SiteHeader({ account }: { account: ReactNode }) {
         </nav>
 
         <div className="header-actions">
-          <button className="header-button" type="button" onClick={requestRandom} title="Veldu eitthvað fyrir mig">
+          <button
+            className="header-button"
+            type="button"
+            onClick={requestRandom}
+            title="Veldu eitthvað fyrir mig"
+            disabled={!randomizerEnabled}
+          >
             <Icon name="dice" />
             <span>Veldu fyrir mig</span>
           </button>
