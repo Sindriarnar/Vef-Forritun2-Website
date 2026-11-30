@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import { cookies } from "next/headers";
+import { connection } from "next/server";
 import { cache } from "react";
 import { getDb, toIso } from "@/lib/db";
 
@@ -66,6 +67,7 @@ export async function endSession(): Promise<void> {
 export const getAccount = cache(async (): Promise<Account | null> => {
   const token = (await cookies()).get(COOKIE)?.value;
   if (!token) return null;
+  await connection();
   const row = getDb()
     .prepare(
       `SELECT a.id, a.email, a.display_name AS name

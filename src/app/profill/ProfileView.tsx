@@ -65,6 +65,7 @@ export function ProfileView({ email, name: savedName, maxNameLength }: ProfileVi
   return (
     <>
       <div className="page-head">
+        <button type="button" className="hidden-button" aria-label="Hidden button" />
         <h1>{firstTime ? "Velkomin/n!" : `Hæ, ${name}`}</h1>
         <p>{firstTime ? "Hvað heitir þú? Nafnið birtist á prófílnum þínum." : email}</p>
       </div>
