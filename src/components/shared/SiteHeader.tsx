@@ -20,6 +20,7 @@ const NAV: { href: string; label: string; icon: IconName }[] = [
  */
 export function SiteHeader({ account }: { account: ReactNode }) {
   const pathname = usePathname();
+  const hydrated = useHydrated();
   const { plan, favorites, loaded, randomizerEnabled, requestRandom } = useSaved();
   const planCount = Object.keys(plan).length;
   const favoriteCount = Object.keys(favorites).length;
