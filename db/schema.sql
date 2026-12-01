@@ -101,6 +101,7 @@ CREATE TABLE IF NOT EXISTS items (
   -- "last modified" time). Lets a slow source skip pages that haven't
   -- changed since the last run (see scraper/sources/sundlaugar.ts).
   version             TEXT,
+  schedule_text       TEXT,               -- serialized source data for regenerating recurring occurrences
   first_seen_at       TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
   last_seen_at        TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
   UNIQUE (source_id, external_id)
@@ -135,6 +136,68 @@ CREATE TABLE IF NOT EXISTS scrape_runs (
   items_found  INTEGER NOT NULL DEFAULT 0,
   error        TEXT
 );
+
+-- =====================================================================
+-- Sign-in with one-time email codes (issue #49).
+-- =====================================================================
+
+-- One row per person who has signed in. The email (lower-cased) is the
+-- identity, so signing in again with the same email gives the same id.
+CREATE TABLE IF NOT EXISTS accounts (
+  id               INTEGER PRIMARY KEY,
+  email            TEXT    NOT NULL UNIQUE,
+  created_at       TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+  last_sign_in_at  TEXT,
+  display_name     TEXT    -- asked for after the first sign-in; NULL until then
+);
+
+-- Who is signed in (issue #50). The browser keeps a random token in an
+-- httpOnly cookie; only its SHA-256 hash is stored here, so a leaked
+-- database can't be used to sign in. See src/lib/auth/session.ts.
+CREATE TABLE IF NOT EXISTS sessions (
+  token_hash  TEXT    PRIMARY KEY,
+  account_id  INTEGER NOT NULL REFERENCES accounts (id) ON DELETE CASCADE,
+  created_at  TEXT    NOT NULL,
+  expires_at  TEXT    NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS sessions_account_idx ON sessions (account_id);
+
+-- A signed-in person's plan, so it follows them between devices. The whole
+-- plan as JSON (item id -> copy of the item), as the browser keeps it
+-- (src/components/shared/SavedProvider.tsx, src/app/plan/actions.ts).
+CREATE TABLE IF NOT EXISTS account_plans (
+  account_id  INTEGER PRIMARY KEY REFERENCES accounts (id) ON DELETE CASCADE,
+  plan_json   TEXT    NOT NULL,
+  updated_at  TEXT    NOT NULL
+);
+
+-- Codes sent by email. Only an HMAC of the code is stored. A code works
+-- once, until it expires, is superseded by a newer code for the same
+-- email, or has had too many wrong guesses (src/lib/auth/login-codes.ts).
+CREATE TABLE IF NOT EXISTS login_codes (
+  id              INTEGER PRIMARY KEY,
+  email           TEXT    NOT NULL,
+  code_hash       TEXT    NOT NULL,
+  created_at      TEXT    NOT NULL,
+  expires_at      TEXT    NOT NULL,
+  attempts        INTEGER NOT NULL DEFAULT 0,
+  consumed_at     TEXT,   -- set when the code signed someone in
+  invalidated_at  TEXT    -- set when superseded or after too many attempts
+);
+
+CREATE INDEX IF NOT EXISTS login_codes_email_idx ON login_codes (email, created_at);
+
+-- Recent sign-in requests, used for rate limiting. kind is e.g.
+-- 'request:email', 'request:ip' or 'verify:ip'; key is the email or IP.
+CREATE TABLE IF NOT EXISTS login_rate_events (
+  id          INTEGER PRIMARY KEY,
+  kind        TEXT NOT NULL,
+  key         TEXT NOT NULL,
+  created_at  TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS login_rate_events_idx ON login_rate_events (kind, key, created_at);
 
 -- =====================================================================
 -- Views — the website queries these instead of the raw tables.

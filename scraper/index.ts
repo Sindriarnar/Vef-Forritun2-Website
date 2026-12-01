@@ -24,6 +24,7 @@ async function main() {
   const db = getDb();
   const http = new PoliteHttp();
   let failures = 0;
+  const totalStarted = Date.now();
 
   for (const source of selected) {
     const sourceId = ensureSource(db, source);
@@ -46,9 +47,11 @@ async function main() {
       const message = error instanceof Error ? error.message : String(error);
       finishRun(db, runId, { status: "failed", itemsFound: 0, error: message });
       console.log(`FAILED: ${message}`);
+      console.error(error);
     }
   }
 
+  console.log(`Total runtime: ${((Date.now() - totalStarted) / 1000).toFixed(1)}s`);
   db.close();
   if (failures) process.exit(1);
 }
