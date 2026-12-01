@@ -284,7 +284,8 @@ export async function getUpcomingEvents({ limit = 60, withinDays = 60 } = {}): P
   return getDb()
     .prepare(
       `WITH upcoming AS (
-         SELECT item_id, title, image_url, item_url, venue_name, price_isk, tags, subtitle, description, source_name,
+         SELECT item_id, title, image_url, item_url, venue_name, price_isk, tags, subtitle,
+                (SELECT i.description FROM items i WHERE i.id = v_upcoming.item_id) AS description, source_name,
                 min_age, audience, lat, lng,
                 MIN(starts_at) AS next_start,
                 COUNT(DISTINCT substr(starts_at, 1, 10)) AS date_count,
@@ -319,7 +320,8 @@ export async function getEventDays({ withinDays = 60 } = {}): Promise<EventRow[]
   return getDb()
     .prepare(
       `WITH daily AS (
-         SELECT item_id, title, image_url, item_url, venue_name, price_isk, tags, subtitle, description, source_name,
+         SELECT item_id, title, image_url, item_url, venue_name, price_isk, tags, subtitle,
+                (SELECT i.description FROM items i WHERE i.id = v_upcoming.item_id) AS description, source_name,
                 min_age, audience, lat, lng,
                 MIN(starts_at) AS next_start,
                 COUNT(*)       AS times_that_day,
