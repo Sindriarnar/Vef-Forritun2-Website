@@ -237,7 +237,7 @@ export function Frontpage({ items, calendar, todayLabel, updatedLabel }: Frontpa
         </h1>
 
         <div className={styles.when} role="radiogroup" aria-label="Hvenær?">
-          {calendar.days.map((d) => (
+          {calendar.days.map((d, index) => (
             <button
               key={d.key}
               type="button"
@@ -245,7 +245,18 @@ export function Frontpage({ items, calendar, todayLabel, updatedLabel }: Frontpa
               className={styles.day}
               aria-checked={when === d.key}
               aria-label={calendar.headings[d.key]}
+              tabIndex={when === d.key ? 0 : -1}
               onClick={() => pickWhen(d.key)}
+              onKeyDown={(event) => {
+                if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+                event.preventDefault();
+                const direction = event.key === "ArrowRight" ? 1 : -1;
+                const nextIndex = (index + direction + calendar.days.length) % calendar.days.length;
+                pickWhen(calendar.days[nextIndex].key);
+                event.currentTarget.parentElement
+                  ?.querySelectorAll<HTMLButtonElement>('[role="radio"]')
+                  [nextIndex]?.focus();
+              }}
             >
               <strong>{d.weekday}</strong>
               <small>{d.note}</small>
