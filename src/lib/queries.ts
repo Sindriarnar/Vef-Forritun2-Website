@@ -61,6 +61,7 @@ export interface EventRow extends AgeColumns {
   title: string;
   image_url: string | null;
   item_url: string;
+  occurrence_url: string | null;
   venue_name: string | null;
   next_start: string; // the current start if ongoing, otherwise the next start
   date_count: number; // how many days the event is on
@@ -280,8 +281,6 @@ function venueKey(name: string | null): string {
 /** Upcoming events and currently ongoing events, one row per event (for the front page). */
 export async function getUpcomingEvents({ limit = 60, withinDays = 60 } = {}): Promise<EventRow[]> {
   await connection();
-  // SQLite returns the other columns from the row that has MIN(starts_at),
-  // i.e. the venue of the *next* date.
   return getDb()
     .prepare(
       `SELECT item_id, title, image_url, item_url, venue_name, price_isk, tags, subtitle,
@@ -310,7 +309,25 @@ export async function getEventDays({ withinDays = 60 } = {}): Promise<EventRow[]
   await connection();
   return getDb()
     .prepare(
-      `SELECT e.*,
+      `WITH daily AS (
+         SELECT item_id, title, image_url, item_url, venue_name, price_isk, tags, subtitle,
+                (SELECT i.description FROM items i WHERE i.id = v_upcoming.item_id) AS description, source_name,
+                min_age, audience, lat, lng,
+                MIN(starts_at) AS next_start,
+                COUNT(*)       AS times_that_day,
+                MAX(is_live)   AS is_live
+           FROM v_upcoming
+          WHERE category = 'event'
+            AND starts_at < strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '+' || ? || ' days')
+          GROUP BY item_id, substr(starts_at, 1, 10)
+       )
+       SELECT daily.*,
+              (SELECT u.url
+                 FROM v_upcoming u
+                WHERE u.item_id = daily.item_id
+                  AND substr(u.starts_at, 1, 10) = substr(daily.next_start, 1, 10)
+                ORDER BY u.starts_at, u.occurrence_id
+                LIMIT 1) AS occurrence_url,
               COUNT(*)     OVER (PARTITION BY item_id)                     AS date_count,
               ROW_NUMBER() OVER (PARTITION BY item_id ORDER BY next_start) AS day_number
          FROM (
