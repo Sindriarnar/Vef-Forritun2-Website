@@ -5,6 +5,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { loadPlanAction, savePlanAction } from "@/app/plan/actions";
 import type { FeedItem } from "@/lib/feed-types";
 
+
 /**
  * "Vista" (favorites) and "Planið", kept in this browser's
  * localStorage. A full copy of each item is saved
@@ -45,6 +46,7 @@ export function SavedProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<SavedState>(EMPTY);
   const stateRef = useRef(state);
   const [loaded, setLoaded] = useState(false);
+  const [randomizerEnabled, setRandomizerEnabled] = useState(false);
   const signedIn = useRef(false); // plan changes are saved to the account
   const router = useRouter();
 

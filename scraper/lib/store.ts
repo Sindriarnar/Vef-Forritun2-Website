@@ -107,12 +107,19 @@ export function loadPrevious(db: DB, sourceId: number): PreviousItems {
 }
 
 function parseScheduleText(value: string | null): string[] | undefined {
-  if (value === null) return undefined;
-  const parsed: unknown = JSON.parse(value);
-  if (!Array.isArray(parsed) || !parsed.every((line) => typeof line === "string")) {
-    throw new Error("Invalid cached schedule text in items.schedule_text");
-  }
-  return parsed;
+	if (!value || value === "undefined") return undefined;
+
+	try {
+		const parsed: unknown = JSON.parse(value);
+
+		if (!Array.isArray(parsed) || !parsed.every((line) => typeof line === "string")) {
+			return undefined;
+		}
+
+		return parsed;
+	} catch {
+		return undefined;
+	}
 }
 
 /**
