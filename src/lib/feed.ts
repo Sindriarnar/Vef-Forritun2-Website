@@ -134,7 +134,7 @@ export function eventToItem(event: EventRow): FeedItem {
     subtitle: event.subtitle,
     description: event.description,
     imageUrl: event.image_url,
-    url: event.item_url,
+    url: event.occurrence_url ?? event.item_url,
     sourceName: event.source_name,
     priceLabel: price,
     originalPriceLabel: null,
