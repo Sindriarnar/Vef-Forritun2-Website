@@ -283,16 +283,26 @@ export async function getUpcomingEvents({ limit = 60, withinDays = 60 } = {}): P
   await connection();
   return getDb()
     .prepare(
-      `SELECT item_id, title, image_url, item_url, venue_name, price_isk, tags, subtitle,
-              (SELECT i.description FROM items i WHERE i.id = v_upcoming.item_id) AS description, source_name,
-              min_age, audience, lat, lng,
-              MIN(starts_at) AS next_start,
-              COUNT(DISTINCT substr(starts_at, 1, 10)) AS date_count,
-              MAX(is_live) AS is_live
-         FROM v_upcoming
-        WHERE category = 'event'
-          AND starts_at < strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '+' || ? || ' days')
-        GROUP BY item_id
+      `WITH upcoming AS (
+         SELECT item_id, title, image_url, item_url, venue_name, price_isk, tags, subtitle,
+                (SELECT i.description FROM items i WHERE i.id = v_upcoming.item_id) AS description, source_name,
+                min_age, audience, lat, lng,
+                MIN(starts_at) AS next_start,
+                COUNT(DISTINCT substr(starts_at, 1, 10)) AS date_count,
+                MAX(is_live) AS is_live
+           FROM v_upcoming
+          WHERE category = 'event'
+            AND starts_at < strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '+' || ? || ' days')
+          GROUP BY item_id
+       )
+       SELECT upcoming.*,
+              (SELECT u.url
+                 FROM v_upcoming u
+                WHERE u.item_id = upcoming.item_id
+                  AND u.starts_at = upcoming.next_start
+                ORDER BY u.occurrence_id
+                LIMIT 1) AS occurrence_url
+         FROM upcoming
         ORDER BY next_start
         LIMIT ?`,
     )
@@ -330,18 +340,7 @@ export async function getEventDays({ withinDays = 60 } = {}): Promise<EventRow[]
                 LIMIT 1) AS occurrence_url,
               COUNT(*)     OVER (PARTITION BY item_id)                     AS date_count,
               ROW_NUMBER() OVER (PARTITION BY item_id ORDER BY next_start) AS day_number
-         FROM (
-           SELECT item_id, title, image_url, item_url, venue_name, price_isk, tags, subtitle,
-                  (SELECT i.description FROM items i WHERE i.id = v_upcoming.item_id) AS description, source_name,
-                  min_age, audience, lat, lng,
-                  MIN(starts_at) AS next_start,     -- the first time that day
-                  COUNT(*)       AS times_that_day,
-                  MAX(is_live)   AS is_live
-             FROM v_upcoming
-            WHERE category = 'event'
-              AND starts_at < strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '+' || ? || ' days')
-            GROUP BY item_id, substr(starts_at, 1, 10)
-         ) e
+         FROM daily
         ORDER BY next_start, title`,
     )
     .all(withinDays) as EventRow[];
