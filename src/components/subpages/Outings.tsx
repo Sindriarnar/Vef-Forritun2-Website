@@ -106,8 +106,24 @@ function FilterGroup<T extends string>({
         {label}
       </span>
       <div className={styles.options} role="radiogroup" aria-label={label}>
-        {options.map((o) => (
-          <button key={o.id} type="button" role="radio" aria-checked={value === o.id} onClick={() => onChange(o.id)}>
+        {options.map((o, index) => (
+          <button
+            key={o.id}
+            type="button"
+            role="radio"
+            aria-checked={value === o.id}
+            tabIndex={value === o.id ? 0 : -1}
+            onClick={() => onChange(o.id)}
+            onKeyDown={(event) => {
+              if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+              event.preventDefault();
+              const direction = event.key === "ArrowRight" ? 1 : -1;
+              const nextIndex = (index + direction + options.length) % options.length;
+              onChange(options[nextIndex].id);
+              const radios = event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="radio"]');
+              radios?.[nextIndex]?.focus();
+            }}
+          >
             {value === o.id && <Icon name="check" />}
             {o.label}
           </button>
