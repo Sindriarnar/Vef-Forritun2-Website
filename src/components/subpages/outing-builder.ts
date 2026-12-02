@@ -207,7 +207,7 @@ function startTime(item: FeedItem, earliest: number, minutes: number, opts: Outi
       const [open, close] = item.timeLabel.split("–").map(toMin);
       const closes = close === 0 ? 24 * 60 : close;
       const start = Math.max(earliest, open);
-      return start + Math.min(minutes, 60) <= closes ? start : null; // at least an hour before closing
+      return start + minutes <= closes ? start : null;
     }
     default:
       return null; // deals are vouchers, not something on at a time
