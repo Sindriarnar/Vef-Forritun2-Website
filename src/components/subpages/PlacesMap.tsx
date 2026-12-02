@@ -122,26 +122,28 @@ export function PlacesMap({ places: allPlaces }: { places: MapPlace[] }) {
 
   return (
     <>
-      <AgeFilter hidden={hiddenByAge} />
+      <div className="map-controls">
+        <AgeFilter hidden={hiddenByAge} />
 
-      <div className="filter-group">
-        <FilterRow label="Sýna">
-          <button type="button" className="chip" aria-pressed={group === "all"} onClick={() => setGroup("all")}>
-            Allt
-          </button>
-          {groupsShown.map((g) => (
-            <button
-              key={g.id}
-              type="button"
-              className="chip"
-              aria-pressed={group === g.id}
-              onClick={() => setGroup(group === g.id ? "all" : g.id)}
-            >
-              <span className={`map-dot map-dot-${g.id}`} aria-hidden="true" />
-              {g.label}
+        <div className="filter-group">
+          <FilterRow label="Sýna">
+            <button type="button" className="chip" aria-pressed={group === "all"} onClick={() => setGroup("all")}>
+              Allt
             </button>
-          ))}
-        </FilterRow>
+            {groupsShown.map((g) => (
+              <button
+                key={g.id}
+                type="button"
+                className="chip"
+                aria-pressed={group === g.id}
+                onClick={() => setGroup(group === g.id ? "all" : g.id)}
+              >
+                <span className={`map-dot map-dot-${g.id}`} aria-hidden="true" />
+                {g.label}
+              </button>
+            ))}
+          </FilterRow>
+        </div>
       </div>
 
       <div className="map-workspace">

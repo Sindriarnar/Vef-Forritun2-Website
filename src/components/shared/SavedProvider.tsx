@@ -45,6 +45,7 @@ export function SavedProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<SavedState>(EMPTY);
   const stateRef = useRef(state);
   const [loaded, setLoaded] = useState(false);
+  const [randomizerEnabled, setRandomizerEnabled] = useState(true);
   const signedIn = useRef(false); // plan changes are saved to the account
   const router = useRouter();
 

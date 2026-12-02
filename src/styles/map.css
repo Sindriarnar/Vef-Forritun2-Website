@@ -4,7 +4,18 @@
  */
 
 .secondary-page:has(.map-workspace) {
+  width: auto;
   max-width: none;
+}
+
+.map-controls {
+  display: grid;
+  gap: 10px;
+  margin-bottom: 18px;
+}
+
+.map-controls > .filter-group {
+  margin: 0;
 }
 
 .map-workspace {
@@ -104,8 +115,52 @@
 
 .map-canvas {
   position: relative;
+  isolation: isolate;
   min-height: 580px;
   background: var(--bg-2);
+}
+
+@media (min-width: 901px) {
+  .map-workspace {
+    height: clamp(320px, calc(100vh - 380px), 580px);
+    min-height: 0;
+  }
+
+  .map-canvas {
+    min-height: 0;
+  }
+}
+
+@media (min-width: 1200px) {
+  .secondary-page:has(.map-workspace) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    column-gap: 24px;
+    row-gap: 16px;
+  }
+
+  .secondary-page:has(.map-workspace) > .page-head {
+    grid-column: 1;
+    grid-row: 1;
+    margin-bottom: 0;
+  }
+
+  .secondary-page:has(.map-workspace) > .map-controls {
+    grid-column: 2;
+    grid-row: 1;
+    align-self: center;
+    margin-bottom: 0;
+  }
+
+  .secondary-page:has(.map-workspace) > .map-workspace {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    height: clamp(400px, calc(100vh - 248px), 720px);
+  }
+
+  .secondary-page:has(.map-workspace) > .map-geocoding-attribution {
+    grid-column: 1 / -1;
+  }
 }
 
 .map-geocoding-attribution {
@@ -239,5 +294,12 @@
 
   .map-canvas {
     min-height: 420px;
+  }
+}
+
+@media (max-width: 600px) {
+  .map-canvas {
+    aspect-ratio: 1;
+    min-height: 0;
   }
 }
