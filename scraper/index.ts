@@ -47,6 +47,7 @@ async function main() {
       const message = error instanceof Error ? error.message : String(error);
       finishRun(db, runId, { status: "failed", itemsFound: 0, error: message });
       console.log(`FAILED: ${message}`);
+      console.error(error);
     }
   }
 

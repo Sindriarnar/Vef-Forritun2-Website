@@ -5,6 +5,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { loadPlanAction, savePlanAction } from "@/app/plan/actions";
 import type { FeedItem } from "@/lib/feed-types";
 
+
 /**
  * "Vista" (favorites) and "Planið", kept in this browser's
  * localStorage. A full copy of each item is saved

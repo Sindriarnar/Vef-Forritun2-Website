@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import type { ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useHydrated } from "@/lib/use-hydrated";
 import { Icon, type IconName } from "./Icon";
 import { Logo } from "./Logo";
@@ -24,6 +24,11 @@ export function SiteHeader({ account }: { account: ReactNode }) {
   const { plan, favorites, loaded, randomizerEnabled, requestRandom } = useSaved();
   const planCount = Object.keys(plan).length;
   const favoriteCount = Object.keys(favorites).length;
+  const [hydrated, setHydrated] = useState(false);
+
+  useEffect(() => {
+    setHydrated(true);
+  }, []);
 
   return (
     <header className="site-header">
