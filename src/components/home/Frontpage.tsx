@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
 import { CATEGORIES, fitsAgeGroup, inCategory, type FeedCategory, type FeedItem } from "@/lib/feed-types";
 import { AgeFilter, useAgeGroup } from "@/components/shared/AgeFilter";
 import { DetailDialog } from "@/components/shared/DetailDialog";
@@ -45,6 +46,7 @@ const toggle = <T,>(list: T[], value: T) => (list.includes(value) ? list.filter(
  * that would give nothing are greyed out.
  */
 export function Frontpage({ items, calendar, todayLabel, updatedLabel }: FrontpageProps) {
+  const router = useRouter();
   const [when, setWhen] = useState<When>(calendar.today);
   const [filters, setFilters] = useState<Filters>(NO_FILTERS);
   const [panelOpen, setPanelOpen] = useState(false);
@@ -53,6 +55,24 @@ export function Frontpage({ items, calendar, todayLabel, updatedLabel }: Frontpa
   const [randomizerOpen, setRandomizerOpen] = useState(false);
   const { age, setAge } = useAgeGroup();
   const { setRandomizerEnabled } = useSaved();
+
+  useEffect(() => {
+    let lastRefresh = 0;
+    const refreshWhenActive = () => {
+      if (document.visibilityState !== "visible") return;
+      const now = Date.now();
+      if (now - lastRefresh < 1000) return;
+      lastRefresh = now;
+      router.refresh();
+    };
+
+    document.addEventListener("visibilitychange", refreshWhenActive);
+    window.addEventListener("focus", refreshWhenActive);
+    return () => {
+      document.removeEventListener("visibilitychange", refreshWhenActive);
+      window.removeEventListener("focus", refreshWhenActive);
+    };
+  }, [router]);
 
   const syncCategoryQuery = useCallback((category: FeedCategory | null) => {
     const url = new URL(window.location.href);
