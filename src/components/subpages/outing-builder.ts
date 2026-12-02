@@ -138,6 +138,7 @@ const TEMPLATES: Template[] = [
 export interface Stop {
   label: string;
   item: FeedItem;
+  date: string;
   start: string; // "14:00"
   end: string;
   travel: Travel | null; // from the previous stop (null for the first, or when a place isn't on the map)
@@ -291,6 +292,7 @@ function buildWith(
     stops.push({
       label: slot.label,
       item: chosen.item,
+      date: opts.date,
       start: toClock(chosen.start),
       end: toClock(chosen.start + slot.minutes),
       travel: chosen.travel,

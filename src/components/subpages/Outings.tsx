@@ -130,9 +130,14 @@ function OutingCard({ outing, onOpen, onShuffle }: { outing: Outing; onOpen: (it
         : `${outing.unknownPrice ? "frá " : "~"}${formatKr(outing.total)} á mann`;
 
   const addAll = () => {
-    for (const { item } of outing.stops) {
+    for (const stop of outing.stops) {
       // Add what's missing; when everything is already there, the button takes it all off.
-      if (allPlanned || !inPlan(item.id)) togglePlan(item);
+      if (allPlanned || !inPlan(stop.item.id)) {
+        togglePlan({
+          ...stop.item,
+          planSchedule: { date: stop.date, start: stop.start, end: stop.end },
+        });
+      }
     }
   };
 

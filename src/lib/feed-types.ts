@@ -125,4 +125,9 @@ export interface FeedItem {
   showtimes?: Showtime[];
   lat?: number | null;
   lng?: number | null;
+  planSchedule?: {
+    date: string; // "2026-11-13"
+    start: string; // "14:00"
+    end: string;
+  };
 }
