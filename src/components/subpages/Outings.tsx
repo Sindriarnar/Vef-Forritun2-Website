@@ -134,7 +134,7 @@ function FilterGroup<T extends string>({
 }
 
 function OutingCard({ outing, onOpen, onShuffle }: { outing: Outing; onOpen: (item: FeedItem) => void; onShuffle: () => void }) {
-  const { inPlan, togglePlan } = useSaved();
+  const { inPlan, togglePlan, setPlanItems } = useSaved();
   const allPlanned = outing.stops.every((s) => inPlan(s.item.id));
   const first = outing.stops[0];
   const last = outing.stops[outing.stops.length - 1];
@@ -146,15 +146,16 @@ function OutingCard({ outing, onOpen, onShuffle }: { outing: Outing; onOpen: (it
         : `${outing.unknownPrice ? "frá " : "~"}${formatKr(outing.total)} á mann`;
 
   const addAll = () => {
-    for (const stop of outing.stops) {
-      // Add what's missing; when everything is already there, the button takes it all off.
-      if (allPlanned || !inPlan(stop.item.id)) {
-        togglePlan({
-          ...stop.item,
-          planSchedule: { date: stop.date, start: stop.start, end: stop.end },
-        });
-      }
+    if (allPlanned) {
+      for (const stop of outing.stops) togglePlan(stop.item);
+      return;
     }
+    setPlanItems(
+      outing.stops.map((stop) => ({
+        ...stop.item,
+        planSchedule: { date: stop.date, start: stop.start, end: stop.end },
+      })),
+    );
   };
 
   return (

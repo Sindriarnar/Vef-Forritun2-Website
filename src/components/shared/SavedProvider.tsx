@@ -32,6 +32,7 @@ interface SavedContext extends SavedState {
   inPlan(id: string): boolean;
   toggleFavorite(item: FeedItem): void;
   togglePlan(item: FeedItem): void;
+  setPlanItems(items: FeedItem[]): void;
   /** Open the randomizer (works from any page). */
   requestRandom(): void;
 }
@@ -71,6 +72,14 @@ export function SavedProvider({ children }: { children: ReactNode }) {
       });
     }
   }, []);
+
+  const setPlanItems = useCallback((items: FeedItem[]) => {
+    update((s) => {
+      const plan = { ...s.plan };
+      for (const item of items) plan[item.id] = item;
+      return { ...s, plan };
+    });
+  }, [update]);
 
   // Read after mount (localStorage doesn't exist on the server).
   useEffect(() => {
@@ -136,13 +145,14 @@ export function SavedProvider({ children }: { children: ReactNode }) {
       inPlan: (id) => Boolean(state.plan[id]),
       toggleFavorite: toggle("favorites"),
       togglePlan: toggle("plan"),
+      setPlanItems,
       requestRandom: () => {
         if (!randomizerEnabled) return;
         if (window.location.pathname === "/") window.dispatchEvent(new Event("hvad:random"));
         else router.push("/#random"); // the home page opens the randomizer when it sees #random
       },
     };
-  }, [state, loaded, randomizerEnabled, setRandomizerEnabled, update, router]);
+  }, [state, loaded, randomizerEnabled, setRandomizerEnabled, setPlanItems, update, router]);
 
   return <Context.Provider value={value}>{children}</Context.Provider>;
 }
