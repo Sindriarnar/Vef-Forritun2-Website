@@ -276,7 +276,7 @@ function buildWith(
       const travel = previous ? travelBetween(previous, item) : null;
       const earliest = cursor + (previous ? (travel?.minutes ?? UNKNOWN_TRAVEL) : 0);
       const start = startTime(item, earliest, slot.minutes, opts);
-      if (start == null || start + Math.min(slot.minutes, 60) > to) continue;
+      if (start == null || start + slot.minutes > to) continue;
       if (previous && start - earliest > MAX_WAIT) continue; // nobody wants two hours of nothing
       // Less waiting and less travel is better; pictures make the plan nicer to look at.
       const score = (start - earliest) + (travel ? travel.minutes * 1.5 : previous ? 20 : 0) + (item.imageUrl ? 0 : 15);
