@@ -155,6 +155,10 @@ function PlanCard({
  * so it is only used for items without a start time (deals, ideas).
  */
 function savedWhen(item: FeedItem): string | null {
+  if (item.planSchedule) {
+    const day = formatDay(`${item.planSchedule.date}T00:00:00Z`);
+    return `${day.charAt(0).toUpperCase()}${day.slice(1)} kl. ${item.planSchedule.start}–${item.planSchedule.end}`;
+  }
   if (!item.startsAt) return item.whenLabel;
   const day = formatDay(item.startsAt); // "í dag" / "á morgun" / "mið. 11. nóv."
   const time = formatTime(item.startsAt);
@@ -176,5 +180,7 @@ function savedWhen(item: FeedItem): string | null {
 }
 
 function sortByTime(items: FeedItem[]): FeedItem[] {
-  return [...items].sort((a, b) => (a.startsAt ?? "9").localeCompare(b.startsAt ?? "9"));
+  const start = (item: FeedItem) =>
+    item.planSchedule ? `${item.planSchedule.date}T${item.planSchedule.start}:00Z` : (item.startsAt ?? "9999");
+  return [...items].sort((a, b) => start(a).localeCompare(start(b)));
 }
