@@ -1,7 +1,7 @@
 // Shapes for the map page, shared by the server (which builds them from
 // the database) and the map component. No server-only imports here.
 
-import type { Audience } from "./feed-types";
+import type { Audience, FeedItem } from "./feed-types";
 
 /** What a pin is about; also the map's filter buttons and pin colours. */
 export type MapGroup = "vidburdir" | "sund" | "matur" | "afthreying" | "bio";
@@ -25,6 +25,7 @@ export interface MapItem {
   minAge: number | null;
   audience: Audience | null;
   kind?: "movie"; // only set for movies (the age filter treats unrated movies specially)
+  feedItem: FeedItem;
 }
 
 /**

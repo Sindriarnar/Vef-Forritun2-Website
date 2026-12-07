@@ -3,9 +3,10 @@
 import "leaflet/dist/leaflet.css";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { LayerGroup, Map as LeafletMap, Marker } from "leaflet";
-import { fitsAgeGroup } from "@/lib/feed-types";
+import { fitsAgeGroup, type FeedItem } from "@/lib/feed-types";
 import { MAP_GROUPS, type MapGroup, type MapItem, type MapPlace } from "@/lib/map-types";
 import { AgeFilter, AgePill, useAgeGroup } from "@/components/shared/AgeFilter";
+import { DetailDialog } from "@/components/shared/DetailDialog";
 import { FilterRow } from "@/components/shared/FilterRow";
 import { Icon } from "@/components/shared/Icon";
 
@@ -29,6 +30,7 @@ export function PlacesMap({ places: allPlaces }: { places: MapPlace[] }) {
   const [mapReady, setMapReady] = useState(false);
   const [group, setGroup] = useState<MapGroup | "all">("all");
   const [selected, setSelected] = useState<number | null>(null);
+  const [detailItem, setDetailItem] = useState<FeedItem | null>(null);
   const { age } = useAgeGroup();
 
   const forAge = useMemo(
@@ -93,7 +95,19 @@ export function PlacesMap({ places: allPlaces }: { places: MapPlace[] }) {
           icon: L.divIcon({ className: `map-pin map-pin-${place.items[0].group}`, html: "<span></span>", iconSize: [22, 22] }),
           title: place.name,
         })
-          .bindPopup(popupHtml(place), { maxWidth: 280 })
+          .bindPopup(popupHtml(place), { maxWidth: 280, maxHeight: 360 })
+          .on("popupopen", (event) => {
+            const popup = event.popup.getElement();
+            popup?.querySelectorAll<HTMLButtonElement>("[data-map-item-index]").forEach((button) => {
+              button.addEventListener("click", (clickEvent) => {
+                clickEvent.preventDefault();
+                clickEvent.stopPropagation();
+                const index = Number(button.dataset.mapItemIndex);
+                const item = place.items[index]?.feedItem;
+                if (item) setDetailItem(item);
+              });
+            });
+          })
           .on("click", () => setSelected(place.id));
         marker.addTo(pins);
         markers.current.set(place.id, marker);
@@ -162,6 +176,7 @@ export function PlacesMap({ places: allPlaces }: { places: MapPlace[] }) {
                 onClick={() => focus(place)}
               >
                 <PlaceSummary place={place} />
+                <span className="map-item-cta">Sýna meira</span>
               </button>
             ))}
             {pinned.length === 0 && <p className="hint">Engir staðir á kortinu fyrir þetta val.</p>}
@@ -169,19 +184,18 @@ export function PlacesMap({ places: allPlaces }: { places: MapPlace[] }) {
             {unpinned.length > 0 && (
               <>
                 <p className="map-list-note">
-                  Ekki á kortinu ({unpinned.length}): við vitum heimilisfangið en ekki hnitin. Smelltu til að opna
-                  síðuna.
+                  Ekki á kortinu ({unpinned.length}): við vitum heimilisfangið en ekki hnitin.
                 </p>
                 {unpinned.map((place) => (
-                  <a
+                  <button
                     key={place.id}
+                    type="button"
                     className="map-list-item"
-                    href={place.items[0].url}
-                    target="_blank"
-                    rel="noopener noreferrer"
+                    aria-label={`Sýna meira um ${place.items[0].title}`}
+                    onClick={() => setDetailItem(place.items[0].feedItem)}
                   >
                     <PlaceSummary place={place} />
-                  </a>
+                  </button>
                 ))}
               </>
             )}
@@ -194,6 +208,7 @@ export function PlacesMap({ places: allPlaces }: { places: MapPlace[] }) {
           Powered by Geoapify
         </a>
       </p>
+      <DetailDialog item={detailItem} onClose={() => setDetailItem(null)} />
     </>
   );
 }
@@ -243,22 +258,16 @@ function whatIsThere(place: MapPlace): string {
     .join(", ")}`;
 }
 
-/** The popup on a pin: the place and up to five things there, linked to their pages. */
+/** The popup on a pin: the place and up to five things there, each opening its details. */
 function popupHtml(place: MapPlace): string {
-  const shown = place.items.slice(0, 5);
-  const rows = shown
-    .map((item) => {
+  const rows = place.items
+    .map((item, index) => {
       const title = escapeHtml(item.title);
-      // Only real web links are made clickable (the text comes from other websites).
-      const link = /^https?:\/\//.test(item.url)
-        ? `<a href="${escapeHtml(item.url)}" target="_blank" rel="noopener noreferrer">${title}</a>`
-        : `<b>${title}</b>`;
-      return `<li>${link}${item.detail ? `<small>${escapeHtml(item.detail)}</small>` : ""}</li>`;
+      return `<li><button type="button" data-map-item-index="${index}"><strong>${title}</strong><span>Sýna meira</span></button>${item.detail ? `<small>${escapeHtml(item.detail)}</small>` : ""}</li>`;
     })
     .join("");
-  const more = place.items.length > shown.length ? `<p class="map-popup-more">+${place.items.length - shown.length} í viðbót</p>` : "";
   const address = place.address ? `<br><span>${escapeHtml(place.address)}</span>` : "";
-  return `<strong>${escapeHtml(place.name)}</strong>${address}<ul class="map-popup-list">${rows}</ul>${more}`;
+  return `<strong>${escapeHtml(place.name)}</strong>${address}<ul class="map-popup-list">${rows}</ul>`;
 }
 
 /** Places with only the items that pass a test; places left with nothing are dropped. */
