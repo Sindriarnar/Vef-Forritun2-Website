@@ -41,7 +41,7 @@ Opnaðu síðan [localhost:3000](http://localhost:3000).
 | `npm run dev` | Ræsir þróunarþjón Next.js. |
 | `npm run scrape` | Keyrir alla gagnasafnara og vistar niðurstöður í gagnagrunninn. |
 | `npm run scrape -- tix` | Keyrir einn gagnasafnara, hér `tix`. |
-| `npm run geocode:events -- --api-key "YOUR_KEY"` | Finnur hnit fyrir viðburðastaði sem vantar hnit. Krefst Geoapify-lykils. |
+| `npm run geocode:events -- --api-key "YOUR_KEY"` | Finnur hnit fyrir viðburðastaði og sundlaugar sem vantar hnit. Krefst Geoapify-lykils. |
 | `npm run build` | Byggir verkefnið fyrir rekstur. |
 | `npm start` | Ræsir byggðu útgáfuna. |
 | `npm run lint` | Keyrir ESLint. |
@@ -158,7 +158,7 @@ Gögn fara úr heimildavefsíðum og hugmyndabankanum í gagnasafnara (`scraper/
 
 - **Opnunartímar:** Vikulegir tímar sundlauga, happy hour og afþreyingarsvæðis Smárabíós eru færðir í tímaslot fyrir næstu sjö daga með `scraper/lib/schedule.ts`. Sýnin `v_open_soon` nær yfir staði sem eru opnir núna eða opna síðar í dag eða á morgun.
 - **Kvikmyndir:** Sama mynd úr fleiri heimildum er sameinuð í eitt kort með samræmdum titli (`items.match_key` og `src/lib/match.ts`). Þetta nær meðal annars yfir „Iceguys – kvikmyndin“ / „IceGuys the Movie“ og „Fjörður (Fjord)“ / „Fjord“.
-- **Staðsetningar:** Hnit eru sótt úr heimildunum sjálfum þegar þau eru til. tix.is birtir hnit staða, happyhour.is hefur þau í kortahlekkjum og sumar síður sundlaugar.is innihalda Google Plus Code sem `scraper/lib/geo.ts` afkóðar. Einnig má keyra `npm run geocode:events` með Geoapify-lykli til að leita að vöntuðum hnitum fyrir viðburðastaði; niðurstöður án öruggrar samsvörunar eru ekki vistaðar.
+- **Staðsetningar:** Hnit eru sótt úr heimildunum sjálfum þegar þau eru til. tix.is birtir hnit staða, happyhour.is hefur þau í kortahlekkjum og sumar síður sundlaugar.is innihalda Google Plus Code sem `scraper/lib/geo.ts` afkóðar. Einnig má keyra `npm run geocode:events` með Geoapify-lykli til að leita að vöntuðum hnitum fyrir viðburðastaði og sundlaugar (flestar síður sundlaugar.is gefa aðeins heimilisfang); niðurstöður án öruggrar samsvörunar eru ekki vistaðar.
 - **Hægari heimildir:** sundlaugar.is og ofurkaup.is geyma breytingaupplýsingar síðna í `items.version` til að forðast óþarfa endurlestra. Fyrsta keyrsla getur tekið nokkrar mínútur en síðari keyrslur eru hraðari.
 - **Síun:** Viðburðasíðan sækir alla viðburði innan tímabilsins. Forsíðan sækir fleiri en hún birtir svo aldurssíur hafi úr nægu efni að velja.
 
@@ -170,8 +170,8 @@ Gögn fara úr heimildavefsíðum og hugmyndabankanum í gagnasafnara (`scraper/
 | bioparadis.is | Dagskrá Bíó Paradísar um sex daga fram í tímann, tungumál texta og merkingar hátíða eða sýningaraða. |
 | smarabio.is | Bíósýningar næstu sjö daga, salir á borð við MAX og Lúxus og aldursmerkingar. Einnig Lasertag, Leiktækjasalur og Fótboltaland. |
 | tix.is | Tónleikar, leikhús og aðrir viðburðir með dagsetningum, stöðum, heimilisföngum, hnitum, verði og aldurstakmörkum. Bæði forsíða og flokkasíður eru lesnar. |
-| hopkaup.is | Tilboð á veitingum og afþreyingu, verð, fyrra verð og afsláttarhlutfall. |
-| ofurkaup.is | Tilboð á veitingum, dekurþjónustu, afþreyingu og ferðum um landið. Vörutilboðum er sleppt. |
+| hopkaup.is | Öll tilboð af `/oll-tilbod` (veitingar, upplifun, dekur og hótel; annað, svo sem gjafir og heilsuvörur, birtist undir „Önnur tilboð“), verð, fyrra verð og afsláttarhlutfall. |
+| ofurkaup.is | Öll tilboð: veitingar, dekur, afþreying og gisting. Vörur og heilsa birtast undir „Önnur tilboð“. |
 | reykjavik.is | Opnunartímar átta sundlauga Reykjavíkur, þar á meðal á frídögum, ásamt heimilisfangi, mynd og lýsingu. |
 | sundlaugar.is | Sundlaugar, lón og náttúrulaugar um landið, um 100 staðir. Heimilisfang, landshluti, lýsing á stærð og mynd. Hnit aðeins þar sem kortakóði finnst; opnunartímar eru ekki sóttir. |
 | happyhour.is | Happy hour-tímar, vikudagar, heimilisföng og hnit. |

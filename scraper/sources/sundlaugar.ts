@@ -21,8 +21,9 @@ import { clean } from "../lib/text";
  *   - free text about the pools, e.g. "Útisundlaug 25×12 metrar", from
  *     which the sizes are read ("Útilaug 25 × 12 m")
  *   - a Google Maps embed. A few hold a plus code, which gives exact
- *     coordinates; most only repeat the address, so those pools have no
- *     coordinates (we don't use a geocoding service).
+ *     coordinates; most only repeat the address. Those pools get their
+ *     coordinates from `npm run geocode:events` (Geoapify), which looks
+ *     up the address and keeps only confident matches.
  *
  * A pool's page is only fetched when the API says it changed since last
  * time (`version`), and changed pages are fetched with bounded concurrency.

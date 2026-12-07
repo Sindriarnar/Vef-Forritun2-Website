@@ -68,6 +68,8 @@ export function loadPrevious(db: DB, sourceId: number): PreviousItems {
     audience: Audience | null;
     valid_from: string | null;
     valid_until: string | null;
+    sold_count: number | null;
+    stock_left: number | null;
     version: string | null;
     schedule_text: string | null;
     venue_name: string | null;
@@ -99,6 +101,8 @@ export function loadPrevious(db: DB, sourceId: number): PreviousItems {
         audience: row.audience,
         validFrom: row.valid_from,
         validUntil: row.valid_until,
+        soldCount: row.sold_count,
+        stockLeft: row.stock_left,
         version: row.version,
         scheduleText: parseScheduleText(row.schedule_text),
       },
@@ -146,11 +150,13 @@ export function saveItems(db: DB, sourceId: number, items: ScrapedItem[]) {
     `INSERT INTO items (
         source_id, external_id, category, title, match_key, subtitle, description, url,
         image_url, provider, venue_id, price_isk, original_price_isk,
-        discount_percent, tags, min_age, audience, valid_from, valid_until, version, schedule_text
+        discount_percent, tags, min_age, audience, valid_from, valid_until, sold_count, stock_left,
+        version, schedule_text
      ) VALUES (
         @sourceId, @externalId, @category, @title, @matchKey, @subtitle, @description, @url,
         @imageUrl, @provider, @venueId, @priceIsk, @originalPriceIsk,
-        @discountPercent, @tags, @minAge, @audience, @validFrom, @validUntil, @version, @scheduleText
+        @discountPercent, @tags, @minAge, @audience, @validFrom, @validUntil, @soldCount, @stockLeft,
+        @version, @scheduleText
      )
      ON CONFLICT (source_id, external_id) DO UPDATE SET
         category           = excluded.category,
@@ -172,6 +178,8 @@ export function saveItems(db: DB, sourceId: number, items: ScrapedItem[]) {
         schedule_text      = excluded.schedule_text,
         valid_from        = excluded.valid_from,
         valid_until        = excluded.valid_until,
+        sold_count         = excluded.sold_count,
+        stock_left         = excluded.stock_left,
         last_seen_at       = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
      RETURNING id`,
   );
@@ -218,6 +226,8 @@ export function saveItems(db: DB, sourceId: number, items: ScrapedItem[]) {
         audience: ages.audience,
         validFrom: item.validFrom ?? null,
         validUntil: item.validUntil ?? null,
+        soldCount: item.soldCount ?? null,
+        stockLeft: item.stockLeft ?? null,
         version: item.version ?? null,
         scheduleText: item.scheduleText === undefined ? null : JSON.stringify(item.scheduleText),
       }) as { id: number };

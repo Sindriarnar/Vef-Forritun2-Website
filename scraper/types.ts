@@ -61,6 +61,9 @@ export interface ScrapedItem {
   audience?: Audience | null;
   validFrom?: string | null;
   validUntil?: string | null;
+  /** Deals: how many have been bought and how many are left, when the source shows it. */
+  soldCount?: number | null;
+  stockLeft?: number | null;
   /**
    * Which version of the source page this was built from (e.g. its "last
    * modified" time). A source with many pages can compare it with

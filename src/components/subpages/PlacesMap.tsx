@@ -4,6 +4,7 @@ import "leaflet/dist/leaflet.css";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { LayerGroup, Map as LeafletMap, Marker } from "leaflet";
 import { fitsAgeGroup } from "@/lib/feed-types";
+import { distanceKm } from "@/lib/item-utils";
 import { MAP_GROUPS, type MapGroup, type MapItem, type MapPlace } from "@/lib/map-types";
 import { AgeFilter, AgePill, useAgeGroup } from "@/components/shared/AgeFilter";
 import { FilterRow } from "@/components/shared/FilterRow";
@@ -11,6 +12,18 @@ import { Icon } from "@/components/shared/Icon";
 
 /** A place that has coordinates, i.e. a pin. */
 type PinnedPlace = MapPlace & { lat: number; lng: number };
+type Location = Pick<PinnedPlace, "lat" | "lng">;
+const YOU_ARE_HERE = "Þú ert hér";
+
+const distanceNumber = new Intl.NumberFormat("is-IS", { maximumFractionDigits: 1 });
+
+function distanceLabel(from: Location, to: PinnedPlace): string | undefined {
+  const km = distanceKm(from, to);
+  if (km === null || !Number.isFinite(km)) return;
+  const meters = Math.round(km * 1000);
+  const distance = meters < 1000 ? `${meters} m` : `${distanceNumber.format(km)} km`;
+  return `${distance} frá þér í beinni línu`;
+}
 
 /** The whole country, used until the pins are placed (and when there are none). */
 const ICELAND: [number, number] = [64.95, -18.8];
@@ -30,6 +43,10 @@ export function PlacesMap({ places: allPlaces }: { places: MapPlace[] }) {
   const [group, setGroup] = useState<MapGroup | "all">("all");
   const [selected, setSelected] = useState<number | null>(null);
   const { age } = useAgeGroup();
+  const [location, setLocation] = useState<Location | null>(null);
+  const [locating, setLocating] = useState(false);
+  const [locationError, setLocationError] = useState<string | null>(null);
+  const distanceLabelsRef = useRef(new Map<number, string>());
 
   const forAge = useMemo(
     () => keepItems(allPlaces, (item) => age === "all" || fitsAgeGroup(item, age)),
@@ -40,6 +57,49 @@ export function PlacesMap({ places: allPlaces }: { places: MapPlace[] }) {
   const unpinned = places.filter((p) => p.lat === null || p.lng === null);
   const groupsShown = MAP_GROUPS.filter((g) => forAge.some((p) => p.items.some((i) => i.group === g.id)));
   const hiddenByAge = countItems(allPlaces) - countItems(forAge);
+
+  const distanceLabels = useMemo(() => {
+    const labels = new Map<number, string>();
+    if (location) {
+      for (const place of pinned) {
+        const label = distanceLabel(location, place);
+        if (label) labels.set(place.id, label);
+      }
+    }
+    return labels;
+  }, [location, pinned]);
+
+  // Refresh an open popup without rebuilding pins or resetting the map zoom.
+  useEffect(() => {
+    distanceLabelsRef.current = distanceLabels;
+    for (const marker of markers.current.values()) {
+      if (marker.isPopupOpen()) marker.getPopup()?.update();
+    }
+  }, [distanceLabels]);
+
+  function findLocation() {
+    setLocationError(null);
+    if (!window.isSecureContext || !navigator.geolocation) {
+      setLocationError("Ekki er hægt að sækja staðsetningu hér.");
+      return;
+    }
+
+    setLocating(true);
+    navigator.geolocation.getCurrentPosition(
+      ({ coords }) => {
+        setLocation({ lat: coords.latitude, lng: coords.longitude });
+        setLocating(false);
+      },
+      (error) => {
+        setLocating(false);
+        if (error.code === 1) setLocation(null);
+        setLocationError(error.code === 1
+          ? "Leyfðu staðsetningu í vafranum og reyndu aftur."
+          : "Gat ekki sótt staðsetningu. Reyndu aftur.");
+      },
+      { timeout: 10000, maximumAge: 0 },
+    );
+  }
 
   // The map itself, created once.
   useEffect(() => {
@@ -93,7 +153,7 @@ export function PlacesMap({ places: allPlaces }: { places: MapPlace[] }) {
           icon: L.divIcon({ className: `map-pin map-pin-${place.items[0].group}`, html: "<span></span>", iconSize: [22, 22] }),
           title: place.name,
         })
-          .bindPopup(popupHtml(place), { maxWidth: 280 })
+          .bindPopup(() => popupHtml(place, distanceLabelsRef.current.get(place.id)), { maxWidth: 280 })
           .on("click", () => setSelected(place.id));
         marker.addTo(pins);
         markers.current.set(place.id, marker);
@@ -112,6 +172,33 @@ export function PlacesMap({ places: allPlaces }: { places: MapPlace[] }) {
     };
   }, [mapReady, pinned]);
 
+  // Keep the user's dot separate so filtering places never removes it.
+  useEffect(() => {
+    if (!mapReady || !location) return;
+    let cancelled = false;
+    let marker: Marker | undefined;
+    import("leaflet").then((L) => {
+      const map = mapRef.current;
+      if (cancelled || !map) return;
+      marker = L.marker([location.lat, location.lng], {
+        icon: L.divIcon({ className: "map-user-location", iconSize: [16, 16], iconAnchor: [8, 8] }),
+        title: YOU_ARE_HERE,
+        zIndexOffset: 1000,
+      }).bindPopup(YOU_ARE_HERE, { offset: [0, -6] }).addTo(map);
+      marker.getElement()?.setAttribute("aria-label", YOU_ARE_HERE);
+    });
+    return () => {
+      cancelled = true;
+      marker?.remove();
+    };
+  }, [mapReady, location]);
+
+  function focusLocation() {
+    if (!location || !mapRef.current) return;
+    const map = mapRef.current;
+    map.setView([location.lat, location.lng], Math.max(map.getZoom(), 14), { animate: false });
+  }
+
   function focus(place: PinnedPlace) {
     setSelected(place.id);
     const map = mapRef.current;
@@ -124,6 +211,20 @@ export function PlacesMap({ places: allPlaces }: { places: MapPlace[] }) {
     <>
       <div className="map-controls">
         <AgeFilter hidden={hiddenByAge} />
+
+        <div className="map-location">
+          <button type="button" className="chip" disabled={locating} onClick={findLocation}>
+            {location ? "Uppfæra staðsetningu" : "Sýna staðsetningu og fjarlægðir"}
+          </button>
+          {location && (
+            <button type="button" className="chip" disabled={!mapReady} onClick={focusLocation}>
+              Sjá mig á kortinu
+            </button>
+          )}
+          <span role="status">
+            {locating ? "Sæki staðsetningu…" : locationError ?? (location ? "Sýni fjarlægðir í beinni línu." : "")}
+          </span>
+        </div>
 
         <div className="filter-group">
           <FilterRow label="Sýna">
@@ -161,7 +262,7 @@ export function PlacesMap({ places: allPlaces }: { places: MapPlace[] }) {
                 aria-pressed={selected === place.id}
                 onClick={() => focus(place)}
               >
-                <PlaceSummary place={place} />
+                <PlaceSummary place={place} distance={distanceLabels.get(place.id)} />
               </button>
             ))}
             {pinned.length === 0 && <p className="hint">Engir staðir á kortinu fyrir þetta val.</p>}
@@ -199,7 +300,7 @@ export function PlacesMap({ places: allPlaces }: { places: MapPlace[] }) {
 }
 
 /** A place in the list: picture or pin, name, what is there, address. */
-function PlaceSummary({ place }: { place: MapPlace }) {
+function PlaceSummary({ place, distance }: { place: MapPlace; distance?: string }) {
   const [first] = place.items;
   const image = place.items.find((item) => item.imageUrl)?.imageUrl;
   return (
@@ -220,6 +321,7 @@ function PlaceSummary({ place }: { place: MapPlace }) {
         </strong>
         <small>{whatIsThere(place)}</small>
         {place.address && <span>{place.address}</span>}
+        {distance && <small className="map-distance">{distance}</small>}
       </span>
     </>
   );
@@ -244,7 +346,7 @@ function whatIsThere(place: MapPlace): string {
 }
 
 /** The popup on a pin: the place and up to five things there, linked to their pages. */
-function popupHtml(place: MapPlace): string {
+function popupHtml(place: MapPlace, distance?: string): string {
   const shown = place.items.slice(0, 5);
   const rows = shown
     .map((item) => {
@@ -258,7 +360,8 @@ function popupHtml(place: MapPlace): string {
     .join("");
   const more = place.items.length > shown.length ? `<p class="map-popup-more">+${place.items.length - shown.length} í viðbót</p>` : "";
   const address = place.address ? `<br><span>${escapeHtml(place.address)}</span>` : "";
-  return `<strong>${escapeHtml(place.name)}</strong>${address}<ul class="map-popup-list">${rows}</ul>${more}`;
+  const distanceInfo = distance ? `<div class="map-distance">${escapeHtml(distance)}</div>` : "";
+  return `<strong>${escapeHtml(place.name)}</strong>${address}${distanceInfo}<ul class="map-popup-list">${rows}</ul>${more}`;
 }
 
 /** Places with only the items that pass a test; places left with nothing are dropped. */

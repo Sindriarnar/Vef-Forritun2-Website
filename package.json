@@ -3,6 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
+    "predev": "(npm run scrape || echo Scrape had errors, starting anyway) && (npm run geocode:events || echo Geocoding skipped, starting anyway)",
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
@@ -15,14 +16,14 @@
     "better-sqlite3": "^13.0.3",
     "cheerio": "^1.2.0",
     "leaflet": "^1.9.4",
-    "next": "16.4.5",
+    "next": "16.5.0",
     "nodemailer": "^10.6.1",
     "react": "19.3.0",
     "react-dom": "19.3.0",
     "robots-parser": "^3.0.1"
   },
   "devDependencies": {
-    "@next/env": "^16.4.5",
+    "@next/env": "^16.5.0",
     "@types/better-sqlite3": "^9.6.0",
     "@types/leaflet": "^1.9.22",
     "@types/node": "^20",
@@ -30,7 +31,7 @@
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "eslint": "^9",
-    "eslint-config-next": "16.4.5",
+    "eslint-config-next": "16.5.0",
     "tsx": "^4.23.15",
     "typescript": "^5"
   },

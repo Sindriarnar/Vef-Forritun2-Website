@@ -117,6 +117,7 @@ export function Frontpage({ items, calendar, todayLabel, updatedLabel }: Frontpa
   );
   const randomizerCategories = CATEGORIES.filter(
     (candidate) =>
+      candidate.id !== "onnur" && // products aren't something to go and do
       (candidate.id !== "vidburdir" ||
         filters.categories.length === 0 ||
         filters.categories.includes("vidburdir")) &&

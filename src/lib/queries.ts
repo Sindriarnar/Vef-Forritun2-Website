@@ -30,6 +30,10 @@ export interface DealRow extends AgeColumns {
   price_isk: number | null;
   original_price_isk: number | null;
   discount_percent: number | null;
+  tags: string | null; // comma separated; OTHER_DEAL_TAG marks product deals
+  valid_until: string | null;
+  sold_count: number | null;
+  stock_left: number | null;
   source_name: string;
 }
 
@@ -125,16 +129,16 @@ export interface MapRow extends AgeColumns {
   next_start: string | null; // events and movies: the next date at this place
 }
 
-export async function getActiveDeals(limit = 80): Promise<DealRow[]> {
+/** Every active deal: no LIMIT, so the feed shows each one the scrapers found. */
+export async function getActiveDeals(): Promise<DealRow[]> {
   await connection();
   return getDb()
     .prepare(
       `SELECT item_id, category, title, provider, url, image_url,
-              price_isk, original_price_isk, discount_percent, source_name, min_age, audience
-         FROM v_active_deals
-        LIMIT ?`,
+              price_isk, original_price_isk, discount_percent, tags, valid_until, sold_count, stock_left, source_name, min_age, audience
+         FROM v_active_deals`,
     )
-    .all(limit) as DealRow[];
+    .all() as DealRow[];
 }
 
 interface ShowtimeQueryRow extends AgeColumns {
