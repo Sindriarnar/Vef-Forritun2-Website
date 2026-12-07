@@ -117,11 +117,18 @@ export interface MapRow extends AgeColumns {
   lng: number | null;
   item_id: number;
   category: string;
+  match_key: string | null;
   title: string;
   subtitle: string | null;
+  description: string | null;
   url: string;
   image_url: string | null;
   tags: string | null;
+  provider: string | null;
+  price_isk: number | null;
+  original_price_isk: number | null;
+  discount_percent: number | null;
+  source_name: string;
   next_start: string | null; // events and movies: the next date at this place
 }
 
@@ -424,10 +431,23 @@ export async function getMapRows(): Promise<MapRow[]> {
   return getDb()
     .prepare(
       `SELECT v.id AS venue_id, v.name AS venue_name, v.address, v.lat, v.lng,
-              i.id AS item_id, i.category, i.title, i.subtitle, i.url, i.image_url, i.tags,
-              i.min_age, i.audience, MIN(o.starts_at) AS next_start
+              i.id AS item_id, i.category, i.match_key, i.title, i.subtitle, i.description,
+              COALESCE(
+                (SELECT o2.url
+                   FROM occurrences o2
+                  WHERE o2.item_id = i.id
+                    AND COALESCE(o2.venue_id, i.venue_id) = v.id
+                    AND o2.starts_at >= strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
+                  ORDER BY o2.starts_at
+                  LIMIT 1),
+                i.url
+              ) AS url,
+              i.image_url, i.tags,
+              i.min_age, i.audience, i.provider, i.price_isk, i.original_price_isk, i.discount_percent,
+              s.name AS source_name, MIN(o.starts_at) AS next_start
          FROM occurrences o
          JOIN v_current_items i ON i.id = o.item_id
+         JOIN sources s ON s.id = i.source_id
          JOIN venues v ON v.id = COALESCE(o.venue_id, i.venue_id)
         WHERE i.category IN ('event', 'movie')
           AND o.starts_at >= strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
@@ -437,9 +457,11 @@ export async function getMapRows(): Promise<MapRow[]> {
        UNION ALL
 
        SELECT v.id, v.name, v.address, v.lat, v.lng,
-              i.id, i.category, i.title, i.subtitle, i.url, i.image_url, i.tags,
-              i.min_age, i.audience, NULL
+              i.id, i.category, i.match_key, i.title, i.subtitle, i.description, i.url, i.image_url, i.tags,
+              i.min_age, i.audience, i.provider, i.price_isk, i.original_price_isk, i.discount_percent,
+              s.name, NULL
          FROM v_current_items i
+         JOIN sources s ON s.id = i.source_id
          JOIN venues v ON v.id = i.venue_id
         WHERE i.category NOT IN ('event', 'movie', 'idea')
           AND ((v.lat IS NOT NULL AND v.lng IS NOT NULL) OR i.category = 'pool')
