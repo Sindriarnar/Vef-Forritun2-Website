@@ -76,6 +76,7 @@ export interface EventRow extends AgeColumns {
   // Only from getEventDays (one row per event per day):
   times_that_day?: number;
   day_number?: number; // 1 = the event's first day in the list
+  performance_times: string | null; // comma-separated distinct times for next_start's day
 }
 
 export interface OpenPlace extends AgeColumns {
@@ -303,6 +304,14 @@ export async function getUpcomingEvents({ limit = 60, withinDays = 60 } = {}): P
           GROUP BY item_id
        )
        SELECT upcoming.*,
+              (SELECT group_concat(performance_time, ',')
+                 FROM (
+                   SELECT DISTINCT substr(u.starts_at, 12, 5) AS performance_time
+                     FROM v_upcoming u
+                    WHERE u.item_id = upcoming.item_id
+                      AND substr(u.starts_at, 1, 10) = substr(upcoming.next_start, 1, 10)
+                    ORDER BY performance_time
+                 )) AS performance_times,
               (SELECT u.url
                  FROM v_upcoming u
                 WHERE u.item_id = upcoming.item_id
@@ -332,6 +341,7 @@ export async function getEventDays({ withinDays = 60 } = {}): Promise<EventRow[]
                 min_age, audience, lat, lng,
                 MIN(starts_at) AS next_start,
                 COUNT(*)       AS times_that_day,
+                GROUP_CONCAT(DISTINCT substr(starts_at, 12, 5)) AS performance_times,
                 MAX(is_live)   AS is_live
            FROM v_upcoming
           WHERE category = 'event'

@@ -1,6 +1,6 @@
 import { inCategory, type FeedCategory, type FeedItem } from "@/lib/feed-types";
 import { isDowntown, priceValue } from "@/lib/item-utils";
-import { fitsMood, isEvening, type Mood } from "./moods";
+import { eventStartTimes, fitsMood, isEvening, type Mood } from "./moods";
 
 /**
  * The front page's filters. They combine, so each one you add narrows
@@ -118,11 +118,14 @@ export function searchText(item: FeedItem): string {
  */
 function inDayPart(item: FeedItem, part: DayPart): boolean {
   const { from, to } = DAY_PARTS.find((p) => p.id === part)!;
-  const times = item.showtimes?.length
-    ? item.showtimes.map((s) => s.time)
-    : item.startsAt
-      ? [item.startsAt.slice(11, 16)]
-      : [];
+  const times =
+    item.kind === "event"
+      ? eventStartTimes(item)
+      : item.showtimes?.length
+        ? item.showtimes.map((s) => s.time)
+        : item.startsAt
+          ? [item.startsAt.slice(11, 16)]
+          : [];
   if (times.length) return times.some((t) => t >= from && t < to);
   return item.kind === "happy_hour" && part !== "morgun";
 }
