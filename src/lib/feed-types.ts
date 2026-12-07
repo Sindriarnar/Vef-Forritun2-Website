@@ -112,6 +112,7 @@ export interface FeedItem {
   isLive: boolean; // open / happening right now
   startsAt: string | null; // next start, ISO
   timeLabel?: string | null; // "20:00"
+  performanceTimes?: string[]; // events: every distinct performance time on this day
   dayKey?: string | null; // "2026-11-11", for grouping by day
   dayLabel?: string; // movies and places: "í dag" or "á morgun" (when today's are over)
   dayHeading?: string | null; // "Á morgun", "Fimmtudagur 12. nóvember"
