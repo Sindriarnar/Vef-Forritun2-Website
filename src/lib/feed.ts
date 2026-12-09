@@ -128,6 +128,7 @@ export function eventToItem(event: EventRow): FeedItem {
   const firstTag = event.tags?.split(",")[0] ?? null;
   const day = event.next_start.slice(0, 10);
   const times = event.times_that_day ?? 1;
+  const performanceTimes = event.performance_times?.split(",").filter(Boolean);
   return {
     // On the events page an event has one row per day: the first day keeps
     // the plain id (the same as on the front page), later days add the date.
@@ -153,6 +154,7 @@ export function eventToItem(event: EventRow): FeedItem {
     isLive: event.is_live === 1,
     startsAt: event.next_start,
     timeLabel: time,
+    performanceTimes: performanceTimes?.length ? performanceTimes : [time],
     dayKey: day,
     dayHeading: formatDayHeading(event.next_start),
     dateParts: dateParts(event.next_start),

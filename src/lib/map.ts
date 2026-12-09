@@ -1,5 +1,5 @@
-import { formatDay, formatTime } from "./format";
-import type { MapGroup, MapItem, MapPlace } from "./map-types";
+import { dateParts, formatDay, formatDayHeading, formatPrice, formatTime } from "./format";
+import { MAP_GROUPS, type MapGroup, type MapItem, type MapPlace } from "./map-types";
 import { getMapRows, type MapRow } from "./queries";
 
 /**
@@ -28,9 +28,11 @@ export async function getMapPlaces(): Promise<MapPlace[]> {
 }
 
 function toItem(row: MapRow): MapItem {
+  const group = groupOf(row);
+  const feedItem = toFeedItem(row, group);
   return {
     id: row.item_id,
-    group: groupOf(row),
+    group,
     title: row.title,
     detail: row.next_start ? `${formatDay(row.next_start)} kl. ${formatTime(row.next_start)}` : row.subtitle,
     url: row.url,
@@ -38,6 +40,91 @@ function toItem(row: MapRow): MapItem {
     minAge: row.min_age,
     audience: row.audience,
     ...(row.category === "movie" ? { kind: "movie" as const } : {}),
+    feedItem,
+  };
+}
+
+function toFeedItem(row: MapRow, group: MapGroup): MapItem["feedItem"] {
+  const tags = row.tags?.split(",").filter(Boolean) ?? [];
+  const restaurant = row.category === "activity" && tags.includes("Veitingastaður");
+  const kind: MapItem["feedItem"]["kind"] =
+    row.category === "food_deal" || row.category === "activity_deal"
+      ? "deal"
+      : restaurant
+        ? "restaurant"
+        : row.category === "event"
+          ? "event"
+          : row.category === "movie"
+            ? "movie"
+            : row.category === "pool"
+              ? "pool"
+              : row.category === "happy_hour"
+                ? "happy_hour"
+                : "activity";
+  const time = row.next_start ? formatTime(row.next_start) : null;
+  const priceLabel = formatPrice(row.price_isk);
+  const groupLabel = MAP_GROUPS.find((candidate) => candidate.id === group)?.label ?? "";
+  const isVenueBased = row.category === "event" || row.category === "movie";
+
+  return {
+    id:
+      row.category === "event"
+        ? `event-${row.item_id}`
+        : row.category === "movie"
+          ? `movie-${row.match_key ?? `item-${row.item_id}`}`
+          : row.category === "food_deal" || row.category === "activity_deal"
+            ? `deal-${row.item_id}`
+            : `${row.category}-${row.item_id}`,
+    kind,
+    category: group,
+    categoryLabel:
+      row.category === "event"
+        ? tags[0] ?? "Viðburður"
+        : row.category === "movie"
+          ? "Bíó"
+          : restaurant
+            ? "Veitingastaður"
+            : row.category === "happy_hour"
+              ? "Happy hour"
+              : row.category === "pool"
+                ? "Sund"
+                : tags.includes("Sýning")
+                  ? "Sýning"
+                  : tags.includes("Verslun")
+                    ? "Verslun"
+                    : groupLabel,
+    place: isVenueBased ? row.venue_name : kind === "happy_hour" ? row.title : (row.provider ?? row.venue_name),
+    placeDetail: row.category === "event" ? null : (row.address ?? row.subtitle),
+    title: row.title,
+    subtitle: row.subtitle,
+    description: row.description,
+    imageUrl: row.image_url,
+    url: row.url,
+    sourceName: row.source_name,
+    priceLabel,
+    originalPriceLabel:
+      row.original_price_isk !== row.price_isk ? formatPrice(row.original_price_isk) : null,
+    priceNote: kind !== "deal" && priceLabel ? "frá" : null,
+    discountPercent: row.discount_percent || null,
+    tag: null,
+    whenLabel: row.next_start ? `${formatDay(row.next_start)} kl. ${formatTime(row.next_start)}` : null,
+    isLive: false,
+    startsAt: row.next_start,
+    ...(row.next_start
+      ? {
+          timeLabel: time,
+          dayKey: row.next_start.slice(0, 10),
+          dayLabel: formatDay(row.next_start),
+          dayHeading: formatDayHeading(row.next_start),
+          dateParts: dateParts(row.next_start),
+        }
+      : {}),
+    tags,
+    free: row.price_isk === 0,
+    minAge: row.min_age,
+    audience: row.audience,
+    lat: row.lat,
+    lng: row.lng,
   };
 }
 

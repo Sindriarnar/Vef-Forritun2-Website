@@ -1,41 +1,42 @@
-import type Database from "better-sqlite3";
+import type { PoolClient } from "pg";
 import type { Audience, Category, PreviousItems, ScrapedItem, Source, VenueDetails } from "../types";
+import { query, withTransaction } from "../../src/lib/db";
 import { resolveAges } from "./ages";
 import { matchKey } from "./text";
 
-type DB = Database.Database;
-
 /** Inserts the source if it is new and returns its id. */
-export function ensureSource(db: DB, source: Source): number {
-  const row = db
-    .prepare(
-      `INSERT INTO sources (slug, name, base_url)
-       VALUES (@slug, @name, @baseUrl)
-       ON CONFLICT (slug) DO UPDATE SET name = excluded.name, base_url = excluded.base_url
-       RETURNING id`,
-    )
-    .get({ slug: source.slug, name: source.name, baseUrl: source.baseUrl }) as { id: number };
-  return row.id;
+export async function ensureSource(source: Source): Promise<number> {
+  const result = await query<{ id: number }>(
+    `INSERT INTO sources (slug, name, base_url)
+     VALUES ($1, $2, $3)
+     ON CONFLICT (slug) DO UPDATE SET name = EXCLUDED.name, base_url = EXCLUDED.base_url
+     RETURNING id`,
+    [source.slug, source.name, source.baseUrl],
+  );
+  return result.rows[0].id;
 }
 
-export function startRun(db: DB, sourceId: number): number {
-  const result = db.prepare(`INSERT INTO scrape_runs (source_id) VALUES (?)`).run(sourceId);
-  return Number(result.lastInsertRowid);
+export async function startRun(sourceId: number): Promise<number> {
+  const result = await query<{ id: number }>(
+    `INSERT INTO scrape_runs (source_id) VALUES ($1) RETURNING id`,
+    [sourceId],
+  );
+  return result.rows[0].id;
 }
 
-export function finishRun(
-  db: DB,
+export async function finishRun(
   runId: number,
   outcome: { status: "ok" | "failed"; itemsFound: number; error?: string },
-) {
-  db.prepare(
+): Promise<void> {
+  await query(
     `UPDATE scrape_runs
-        SET finished_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now'),
-            status      = @status,
-            items_found = @itemsFound,
-            error       = @error
-      WHERE id = @runId`,
-  ).run({ runId, status: outcome.status, itemsFound: outcome.itemsFound, error: outcome.error ?? null });
+        SET finished_at = now(),
+            status = $1,
+            items_found = $2,
+            error = $3
+      WHERE id = $4`,
+    [outcome.status, outcome.itemsFound, outcome.error ?? null, runId],
+  );
 }
 
 /**
@@ -43,15 +44,8 @@ export function finishRun(
  * PreviousItems). Occurrences aren't included; recurring sources may
  * retain the source text needed to regenerate upcoming dates.
  */
-export function loadPrevious(db: DB, sourceId: number): PreviousItems {
-  const rows = db
-    .prepare(
-      `SELECT i.*, v.name AS venue_name, v.address, v.lat, v.lng, v.url AS venue_url
-         FROM items i
-         LEFT JOIN venues v ON v.id = i.venue_id
-        WHERE i.source_id = ?`,
-    )
-    .all(sourceId) as {
+export async function loadPrevious(sourceId: number): Promise<PreviousItems> {
+  const result = await query<{
     external_id: string;
     category: Category;
     title: string;
@@ -77,10 +71,16 @@ export function loadPrevious(db: DB, sourceId: number): PreviousItems {
     lat: number | null;
     lng: number | null;
     venue_url: string | null;
-  }[];
+  }>(
+    `SELECT i.*, v.name AS venue_name, v.address, v.lat, v.lng, v.url AS venue_url
+       FROM items i
+       LEFT JOIN venues v ON v.id = i.venue_id
+      WHERE i.source_id = $1`,
+    [sourceId],
+  );
 
   return new Map(
-    rows.map((row) => [
+    result.rows.map((row) => [
       row.external_id,
       {
         externalId: row.external_id,
@@ -111,19 +111,19 @@ export function loadPrevious(db: DB, sourceId: number): PreviousItems {
 }
 
 function parseScheduleText(value: string | null): string[] | undefined {
-	if (!value || value === "undefined") return undefined;
+  if (!value || value === "undefined") return undefined;
 
-	try {
-		const parsed: unknown = JSON.parse(value);
+  try {
+    const parsed: unknown = JSON.parse(value);
 
-		if (!Array.isArray(parsed) || !parsed.every((line) => typeof line === "string")) {
-			return undefined;
-		}
+    if (!Array.isArray(parsed) || !parsed.every((line) => typeof line === "string")) {
+      return undefined;
+    }
 
-		return parsed;
-	} catch {
-		return undefined;
-	}
+    return parsed;
+  } catch {
+    return undefined;
+  }
 }
 
 /**
@@ -233,20 +233,45 @@ export function saveItems(db: DB, sourceId: number, items: ScrapedItem[]) {
       }) as { id: number };
 
       if (item.occurrences !== undefined) {
-        deleteOccurrences.run(itemId);
-        for (const occ of item.occurrences) {
-          insertOccurrence.run({
-            itemId,
-            startsAt: occ.startsAt,
-            endsAt: occ.endsAt ?? null,
-            venueId: venueId(occ.venue, occ.venueDetails),
-            url: occ.url ?? null,
-            note: occ.note ?? null,
-          });
+        await client.query(`DELETE FROM occurrences WHERE item_id = $1`, [itemId]);
+        for (const occurrence of item.occurrences) {
+          const occurrenceVenueId = await upsertVenue(client, occurrence.venue, occurrence.venueDetails);
+          await client.query(
+            `INSERT INTO occurrences (item_id, starts_at, ends_at, venue_id, url, note)
+             VALUES ($1, $2, $3, $4, $5, $6)
+             ON CONFLICT (item_id, starts_at, venue_id) DO NOTHING`,
+            [
+              itemId,
+              occurrence.startsAt,
+              occurrence.endsAt ?? null,
+              occurrenceVenueId,
+              occurrence.url ?? null,
+              occurrence.note ?? null,
+            ],
+          );
         }
       }
     }
   });
+}
 
-  saveAll(items);
+async function upsertVenue(
+  client: PoolClient,
+  name: string | null | undefined,
+  details: VenueDetails = {},
+): Promise<number | null> {
+  const trimmed = name?.trim();
+  if (!trimmed) return null;
+  const result = await client.query<{ id: number }>(
+    `INSERT INTO venues (name, address, lat, lng, url)
+     VALUES ($1, $2, $3, $4, $5)
+     ON CONFLICT (name) DO UPDATE SET
+       address = COALESCE(EXCLUDED.address, venues.address),
+       lat = COALESCE(EXCLUDED.lat, venues.lat),
+       lng = COALESCE(EXCLUDED.lng, venues.lng),
+       url = COALESCE(EXCLUDED.url, venues.url)
+     RETURNING id`,
+    [trimmed, details.address ?? null, details.lat ?? null, details.lng ?? null, details.url ?? null],
+  );
+  return result.rows[0].id;
 }

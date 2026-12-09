@@ -1,5 +1,5 @@
 import "./env";
-import { getDb } from "../src/lib/db";
+import { closeDb, ensureSchema, query as dbQuery } from "../src/lib/db";
 import { PoliteHttp } from "./lib/http";
 import { inIceland } from "./lib/geo";
 
@@ -57,7 +57,7 @@ interface GeoapifyResult {
 async function main() {
   const apiKey = readApiKey();
 
-  const db = getDb();
+  await ensureSchema();
   const http = new PoliteHttp();
   http.setHostDelay(BASE, 1000);
 
@@ -84,6 +84,7 @@ async function main() {
     `UPDATE venues SET lat = @lat, lng = @lng
       WHERE id = @id AND (lat IS NULL OR lng IS NULL)`,
   );
+  const venues = venueResult.rows;
 
   let geocoded = 0;
   let cached = 0;
@@ -210,9 +211,10 @@ async function main() {
       console.warn(`No confident Iceland match for ${unmatched.length} venue(s): ${unmatched.join(", ")}`);
     }
   } finally {
-    db.close();
+    await closeDb();
   }
 }
+
 
 function readApiKey(): string {
   const args = process.argv.slice(2);
@@ -335,7 +337,12 @@ function normalise(value: string): string {
     .trim();
 }
 
-main().catch((error: unknown) => {
+main().catch(async (error: unknown) => {
+  try {
+    await closeDb();
+  } catch (closeError) {
+    console.error("Could not close the PostgreSQL connection:", closeError);
+  }
   console.error(error instanceof Error ? error.message : String(error));
   process.exitCode = 1;
 });

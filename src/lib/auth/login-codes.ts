@@ -1,5 +1,6 @@
 import { createHmac, randomInt, timingSafeEqual } from "node:crypto";
-import { getDb, toIso } from "@/lib/db";
+import type { PoolClient } from "pg";
+import { withTransaction } from "@/lib/db";
 import { sendLoginCodeEmail } from "./email";
 
 /**
@@ -53,26 +54,29 @@ function hashCode(email: string, code: string): string {
 }
 
 function minutesFrom(now: Date, minutes: number): string {
-  return toIso(new Date(now.getTime() + minutes * 60_000));
+  return new Date(now.getTime() + minutes * 60_000).toISOString();
 }
 
 /** Records an event and reports whether it was over the limit. */
-function hitRateLimit(kind: LimitKind, key: string, now: Date): boolean {
+async function hitRateLimit(client: PoolClient, kind: LimitKind, key: string, now: Date): Promise<boolean> {
   const [max, windowMin] = LIMITS[kind];
-  const db = getDb();
-  const { n } = db
-    .prepare("SELECT COUNT(*) AS n FROM login_rate_events WHERE kind = ? AND key = ? AND created_at > ?")
-    .get(kind, key, minutesFrom(now, -windowMin)) as { n: number };
-  if (n >= max) return true;
-  db.prepare("INSERT INTO login_rate_events (kind, key, created_at) VALUES (?, ?, ?)").run(kind, key, toIso(now));
+  await client.query("SELECT pg_advisory_xact_lock(hashtext($1))", [`${kind}:${key}`]);
+  const result = await client.query<{ n: string }>(
+    "SELECT COUNT(*) AS n FROM login_rate_events WHERE kind = $1 AND key = $2 AND created_at > $3",
+    [kind, key, minutesFrom(now, -windowMin)],
+  );
+  if (Number(result.rows[0]?.n ?? 0) >= max) return true;
+  await client.query(
+    "INSERT INTO login_rate_events (kind, key, created_at) VALUES ($1, $2, $3)",
+    [kind, key, now],
+  );
   return false;
 }
 
-function cleanup(now: Date) {
+async function cleanup(client: PoolClient, now: Date): Promise<void> {
   const dayAgo = minutesFrom(now, -24 * 60);
-  const db = getDb();
-  db.prepare("DELETE FROM login_rate_events WHERE created_at < ?").run(dayAgo);
-  db.prepare("DELETE FROM login_codes WHERE created_at < ?").run(dayAgo);
+  await client.query("DELETE FROM login_rate_events WHERE created_at < $1", [dayAgo]);
+  await client.query("DELETE FROM login_codes WHERE created_at < $1", [dayAgo]);
 }
 
 export async function requestLoginCode(rawEmail: string, ip: string | null): Promise<RequestResult> {
@@ -80,30 +84,31 @@ export async function requestLoginCode(rawEmail: string, ip: string | null): Pro
   if (!email) return { ok: false, reason: "invalid_email" };
 
   const now = new Date();
-  const db = getDb();
   const code = String(randomInt(0, 10 ** CODE_LENGTH)).padStart(CODE_LENGTH, "0");
 
-  const limited = db.transaction(() => {
-    cleanup(now);
+  const limited = await withTransaction(async (client) => {
+    await cleanup(client, now);
     if (
-      (ip !== null && hitRateLimit("request:ip", ip, now)) ||
-      hitRateLimit("request:email", email, now) ||
-      hitRateLimit("request:global", "all", now)
+      (ip !== null && (await hitRateLimit(client, "request:ip", ip, now))) ||
+      (await hitRateLimit(client, "request:email", email, now)) ||
+      (await hitRateLimit(client, "request:global", "all", now))
     ) {
       return true;
     }
-    // Supersede every earlier code for this email.
-    db.prepare(
-      "UPDATE login_codes SET invalidated_at = ? WHERE email = ? AND consumed_at IS NULL AND invalidated_at IS NULL",
-    ).run(toIso(now), email);
-    db.prepare("INSERT INTO login_codes (email, code_hash, created_at, expires_at) VALUES (?, ?, ?, ?)").run(
-      email,
-      hashCode(email, code),
-      toIso(now),
-      minutesFrom(now, CODE_TTL_MINUTES),
+
+    await client.query(
+      `UPDATE login_codes
+          SET invalidated_at = $1
+        WHERE email = $2 AND consumed_at IS NULL AND invalidated_at IS NULL`,
+      [now, email],
+    );
+    await client.query(
+      `INSERT INTO login_codes (email, code_hash, created_at, expires_at)
+       VALUES ($1, $2, $3, $4)`,
+      [email, hashCode(email, code), now, minutesFrom(now, CODE_TTL_MINUTES)],
     );
     return false;
-  })();
+  });
   if (limited) return { ok: false, reason: "rate_limited" };
 
   try {
@@ -115,51 +120,62 @@ export async function requestLoginCode(rawEmail: string, ip: string | null): Pro
   return { ok: true };
 }
 
-export function verifyLoginCode(rawEmail: string, rawCode: string, ip: string | null): VerifyResult {
+export async function verifyLoginCode(
+  rawEmail: string,
+  rawCode: string,
+  ip: string | null,
+): Promise<VerifyResult> {
   const email = normalizeEmail(rawEmail);
   const code = rawCode.replace(/\s+/g, "");
   const now = new Date();
-  const nowIso = toIso(now);
-  const db = getDb();
 
-  // better-sqlite3 transactions are synchronous, so check-and-consume is atomic.
-  return db.transaction((): VerifyResult => {
-    if (ip !== null && hitRateLimit("verify:ip", ip, now)) return { ok: false, reason: "rate_limited" };
-    if (!email || !new RegExp(`^\\d{${CODE_LENGTH}}$`).test(code)) return { ok: false, reason: "invalid_code" };
+  return withTransaction(async (client) => {
+    if (ip !== null && (await hitRateLimit(client, "verify:ip", ip, now))) {
+      return { ok: false, reason: "rate_limited" };
+    }
+    if (!email || !new RegExp(`^\\d{${CODE_LENGTH}}$`).test(code)) {
+      return { ok: false, reason: "invalid_code" };
+    }
 
-    const row = db
-      .prepare(
-        `SELECT id, code_hash, attempts FROM login_codes
-         WHERE email = ? AND consumed_at IS NULL AND invalidated_at IS NULL AND expires_at > ?
-         ORDER BY created_at DESC, id DESC LIMIT 1`,
-      )
-      .get(email, nowIso) as { id: number; code_hash: string; attempts: number } | undefined;
+    const result = await client.query<{ id: number; code_hash: string; attempts: number }>(
+      `SELECT id, code_hash, attempts FROM login_codes
+        WHERE email = $1 AND consumed_at IS NULL AND invalidated_at IS NULL AND expires_at > $2
+        ORDER BY created_at DESC, id DESC
+        LIMIT 1
+        FOR UPDATE`,
+      [email, now],
+    );
+    const row = result.rows[0];
     if (!row) return { ok: false, reason: "invalid_code" };
 
     const expected = Buffer.from(row.code_hash, "hex");
     const actual = Buffer.from(hashCode(email, code), "hex");
     if (!timingSafeEqual(expected, actual)) {
       const attempts = row.attempts + 1;
-      db.prepare("UPDATE login_codes SET attempts = ?, invalidated_at = ? WHERE id = ?").run(
-        attempts,
-        attempts >= MAX_ATTEMPTS_PER_CODE ? nowIso : null,
-        row.id,
+      await client.query(
+        `UPDATE login_codes
+            SET attempts = $1,
+                invalidated_at = CASE WHEN $1 >= $2 THEN $3 ELSE invalidated_at END
+          WHERE id = $4`,
+        [attempts, MAX_ATTEMPTS_PER_CODE, now, row.id],
       );
       return { ok: false, reason: "invalid_code" };
     }
 
-    const consumed = db
-      .prepare("UPDATE login_codes SET consumed_at = ? WHERE id = ? AND consumed_at IS NULL AND invalidated_at IS NULL")
-      .run(nowIso, row.id);
-    if (consumed.changes !== 1) return { ok: false, reason: "invalid_code" };
+    const consumed = await client.query(
+      `UPDATE login_codes
+          SET consumed_at = $1
+        WHERE id = $2 AND consumed_at IS NULL AND invalidated_at IS NULL`,
+      [now, row.id],
+    );
+    if (consumed.rowCount !== 1) return { ok: false, reason: "invalid_code" };
 
-    const account = db
-      .prepare(
-        `INSERT INTO accounts (email, last_sign_in_at) VALUES (?, ?)
-         ON CONFLICT (email) DO UPDATE SET last_sign_in_at = excluded.last_sign_in_at
-         RETURNING id`,
-      )
-      .get(email, nowIso) as { id: number };
-    return { ok: true, accountId: account.id };
-  })();
+    const account = await client.query<{ id: number }>(
+      `INSERT INTO accounts (email, last_sign_in_at) VALUES ($1, $2)
+       ON CONFLICT (email) DO UPDATE SET last_sign_in_at = EXCLUDED.last_sign_in_at
+       RETURNING id`,
+      [email, now],
+    );
+    return { ok: true, accountId: account.rows[0].id };
+  });
 }

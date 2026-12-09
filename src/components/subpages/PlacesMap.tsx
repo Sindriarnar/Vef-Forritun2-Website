@@ -7,6 +7,7 @@ import { fitsAgeGroup } from "@/lib/feed-types";
 import { distanceKm } from "@/lib/item-utils";
 import { MAP_GROUPS, type MapGroup, type MapItem, type MapPlace } from "@/lib/map-types";
 import { AgeFilter, AgePill, useAgeGroup } from "@/components/shared/AgeFilter";
+import { DetailDialog } from "@/components/shared/DetailDialog";
 import { FilterRow } from "@/components/shared/FilterRow";
 import { Icon } from "@/components/shared/Icon";
 
@@ -42,6 +43,7 @@ export function PlacesMap({ places: allPlaces }: { places: MapPlace[] }) {
   const [mapReady, setMapReady] = useState(false);
   const [group, setGroup] = useState<MapGroup | "all">("all");
   const [selected, setSelected] = useState<number | null>(null);
+  const [detailItem, setDetailItem] = useState<FeedItem | null>(null);
   const { age } = useAgeGroup();
   const [location, setLocation] = useState<Location | null>(null);
   const [locating, setLocating] = useState(false);
@@ -270,19 +272,18 @@ export function PlacesMap({ places: allPlaces }: { places: MapPlace[] }) {
             {unpinned.length > 0 && (
               <>
                 <p className="map-list-note">
-                  Ekki á kortinu ({unpinned.length}): við vitum heimilisfangið en ekki hnitin. Smelltu til að opna
-                  síðuna.
+                  Ekki á kortinu ({unpinned.length}): við vitum heimilisfangið en ekki hnitin.
                 </p>
                 {unpinned.map((place) => (
-                  <a
+                  <button
                     key={place.id}
+                    type="button"
                     className="map-list-item"
-                    href={place.items[0].url}
-                    target="_blank"
-                    rel="noopener noreferrer"
+                    aria-label={`Sýna meira um ${place.items[0].title}`}
+                    onClick={() => setDetailItem(place.items[0].feedItem)}
                   >
                     <PlaceSummary place={place} />
-                  </a>
+                  </button>
                 ))}
               </>
             )}
@@ -295,6 +296,7 @@ export function PlacesMap({ places: allPlaces }: { places: MapPlace[] }) {
           Powered by Geoapify
         </a>
       </p>
+      <DetailDialog item={detailItem} onClose={() => setDetailItem(null)} />
     </>
   );
 }
@@ -351,14 +353,9 @@ function popupHtml(place: MapPlace, distance?: string): string {
   const rows = shown
     .map((item) => {
       const title = escapeHtml(item.title);
-      // Only real web links are made clickable (the text comes from other websites).
-      const link = /^https?:\/\//.test(item.url)
-        ? `<a href="${escapeHtml(item.url)}" target="_blank" rel="noopener noreferrer">${title}</a>`
-        : `<b>${title}</b>`;
-      return `<li>${link}${item.detail ? `<small>${escapeHtml(item.detail)}</small>` : ""}</li>`;
+      return `<li><button type="button" data-map-item-index="${index}"><strong>${title}</strong><span>Sýna meira</span></button>${item.detail ? `<small>${escapeHtml(item.detail)}</small>` : ""}</li>`;
     })
     .join("");
-  const more = place.items.length > shown.length ? `<p class="map-popup-more">+${place.items.length - shown.length} í viðbót</p>` : "";
   const address = place.address ? `<br><span>${escapeHtml(place.address)}</span>` : "";
   const distanceInfo = distance ? `<div class="map-distance">${escapeHtml(distance)}</div>` : "";
   return `<strong>${escapeHtml(place.name)}</strong>${address}${distanceInfo}<ul class="map-popup-list">${rows}</ul>${more}`;
