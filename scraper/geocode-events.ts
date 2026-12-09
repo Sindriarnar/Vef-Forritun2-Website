@@ -1,5 +1,5 @@
 import "./env";
-import { getDb } from "../src/lib/db";
+import { closeDb, ensureSchema, query as dbQuery } from "../src/lib/db";
 import { PoliteHttp } from "./lib/http";
 import { inIceland } from "./lib/geo";
 
@@ -28,32 +28,20 @@ interface GeoapifyResult {
 async function main() {
   const apiKey = readApiKey();
 
-  const db = getDb();
+  await ensureSchema();
   const http = new PoliteHttp();
   http.setHostDelay(BASE, 1000);
 
-  const venues = db
-    .prepare(
-      `SELECT DISTINCT v.id, v.name, v.address
-         FROM v_current_items i
-         JOIN occurrences o ON o.item_id = i.id
-         JOIN venues v ON v.id = COALESCE(o.venue_id, i.venue_id)
-        WHERE i.category = 'event'
-          AND (v.lat IS NULL OR v.lng IS NULL)
-        ORDER BY v.name`,
-    )
-    .all() as VenueRow[];
-
-  const getCached = db.prepare(`SELECT lat, lng FROM venue_geocode_cache WHERE query = ?`);
-  const cacheResult = db.prepare(
-    `INSERT INTO venue_geocode_cache (query, lat, lng, display_name)
-     VALUES (@query, @lat, @lng, @displayName)
-     ON CONFLICT (query) DO NOTHING`,
+  const venueResult = await dbQuery<VenueRow>(
+    `SELECT DISTINCT v.id, v.name, v.address
+       FROM v_current_items i
+       JOIN occurrences o ON o.item_id = i.id
+       JOIN venues v ON v.id = COALESCE(o.venue_id, i.venue_id)
+      WHERE i.category = 'event'
+        AND (v.lat IS NULL OR v.lng IS NULL)
+      ORDER BY v.name`,
   );
-  const saveCoords = db.prepare(
-    `UPDATE venues SET lat = @lat, lng = @lng
-      WHERE id = @id AND (lat IS NULL OR lng IS NULL)`,
-  );
+  const venues = venueResult.rows;
 
   let geocoded = 0;
   let cached = 0;
@@ -62,12 +50,20 @@ async function main() {
   try {
     for (const [index, venue] of venues.entries()) {
       const query = [venue.name, venue.address, "Iceland"].filter(Boolean).join(", ");
-      const previous = getCached.get(query) as { lat: number | null; lng: number | null } | undefined;
+      const cache = await dbQuery<{ lat: number | null; lng: number | null }>(
+        `SELECT lat, lng FROM venue_geocode_cache WHERE query = $1`,
+        [query],
+      );
+      const previous = cache.rows[0];
 
       if (previous) {
         cached++;
         if (previous.lat !== null && previous.lng !== null) {
-          saveCoords.run({ id: venue.id, lat: previous.lat, lng: previous.lng });
+          await dbQuery(
+            `UPDATE venues SET lat = $1, lng = $2
+              WHERE id = $3 AND (lat IS NULL OR lng IS NULL)`,
+            [previous.lat, previous.lng, venue.id],
+          );
           geocoded++;
         } else {
           unmatched.push(venue.name);
@@ -101,15 +97,19 @@ async function main() {
         .find((candidate) => validMatch(candidate, venue));
       const coords = result ? { lat: result.lat, lng: result.lon } : null;
 
-      cacheResult.run({
-        query,
-        lat: coords?.lat ?? null,
-        lng: coords?.lng ?? null,
-        displayName: result?.formatted ?? null,
-      });
+      await dbQuery(
+        `INSERT INTO venue_geocode_cache (query, lat, lng, display_name)
+         VALUES ($1, $2, $3, $4)
+         ON CONFLICT (query) DO NOTHING`,
+        [query, coords?.lat ?? null, coords?.lng ?? null, result?.formatted ?? null],
+      );
 
       if (coords) {
-        saveCoords.run({ id: venue.id, ...coords });
+        await dbQuery(
+          `UPDATE venues SET lat = $1, lng = $2
+            WHERE id = $3 AND (lat IS NULL OR lng IS NULL)`,
+          [coords.lat, coords.lng, venue.id],
+        );
         geocoded++;
       } else {
         unmatched.push(venue.name);
@@ -125,9 +125,10 @@ async function main() {
       console.warn(`No confident Iceland match for ${unmatched.length} venue(s): ${unmatched.join(", ")}`);
     }
   } finally {
-    db.close();
+    await closeDb();
   }
 }
+
 
 function readApiKey(): string {
   const args = process.argv.slice(2);
@@ -209,7 +210,12 @@ function normalise(value: string): string {
     .trim();
 }
 
-main().catch((error: unknown) => {
+main().catch(async (error: unknown) => {
+  try {
+    await closeDb();
+  } catch (closeError) {
+    console.error("Could not close the PostgreSQL connection:", closeError);
+  }
   console.error(error instanceof Error ? error.message : String(error));
   process.exitCode = 1;
 });

@@ -1,17 +1,15 @@
 import { connection } from "next/server";
-import { getDb } from "./db";
+import { query } from "./db";
 import type { Audience } from "./feed-types";
 import { altTitleKeys } from "./match";
 
 /**
  * Read-only queries the website uses. They go through the SQL views in
- * db/schema.sql (v_upcoming, v_open_soon, v_active_deals,
+ * db/schema.postgres.sql (v_upcoming, v_open_soon, v_active_deals,
  * v_current_items).
  *
- * better-sqlite3 is synchronous, so without `await connection()` Next.js
- * would run these queries once at build time and bake the result into
- * the page. `connection()` makes them run on every request instead, so
- * the site always shows what the scraper last stored.
+ * `connection()` makes these queries run on every request instead of
+ * baking the result into a build, so the site shows the latest scrape.
  */
 
 /** Who an item suits (items.min_age / items.audience, used by the age filter). */
@@ -127,14 +125,14 @@ export interface MapRow extends AgeColumns {
 
 export async function getActiveDeals(limit = 80): Promise<DealRow[]> {
   await connection();
-  return getDb()
-    .prepare(
-      `SELECT item_id, category, title, provider, url, image_url,
-              price_isk, original_price_isk, discount_percent, source_name, min_age, audience
-         FROM v_active_deals
-        LIMIT ?`,
-    )
-    .all(limit) as DealRow[];
+  const result = await query<DealRow>(
+    `SELECT item_id, category, title, provider, url, image_url,
+            price_isk, original_price_isk, discount_percent, source_name, min_age, audience
+       FROM v_active_deals
+      LIMIT $1`,
+    [limit],
+  );
+  return result.rows;
 }
 
 interface ShowtimeQueryRow extends AgeColumns {
@@ -163,33 +161,27 @@ interface ShowtimeQueryRow extends AgeColumns {
  */
 export async function getMovieDays(daysAhead = 1): Promise<MovieDay[]> {
   await connection();
-  const db = getDb();
-  const rows = db
-    .prepare(
-      `SELECT item_id, match_key, title, subtitle, image_url, item_url, source_name,
-              starts_at, venue_name, url, note, min_age, audience
-         FROM v_upcoming
-        WHERE category = 'movie'
-          AND substr(starts_at, 1, 10) <= strftime('%Y-%m-%d', 'now', '+' || ? || ' days')`,
-    )
-    .all(daysAhead) as ShowtimeQueryRow[];
+  const result = await query<ShowtimeQueryRow>(
+    `SELECT item_id, match_key, title, subtitle, image_url, item_url, source_name,
+            starts_at, venue_name, url, note, min_age, audience
+       FROM v_upcoming
+      WHERE category = 'movie'
+        AND starts_at::date <= CURRENT_DATE + $1::integer`,
+    [daysAhead],
+  );
+  const rows = result.rows;
 
   // Every current movie's key with its age rating (the strictest one, if
   // sources disagree). Bíó Paradís has no ratings, so its films get the
   // rating kvikmyndir.is gives the same film, even on a day when only
   // Bíó Paradís has showtimes for it.
-  const ratings = new Map(
-    (
-      db
-        .prepare(
-          `SELECT match_key, MAX(min_age) AS min_age, MAX(audience) AS audience
-             FROM v_current_items
-            WHERE category = 'movie' AND match_key IS NOT NULL
-            GROUP BY match_key`,
-        )
-        .all() as (AgeColumns & { match_key: string })[]
-    ).map((r) => [r.match_key, r]),
+  const ratingRows = await query<AgeColumns & { match_key: string }>(
+    `SELECT match_key, MAX(min_age) AS min_age, MAX(audience) AS audience
+       FROM v_current_items
+      WHERE category = 'movie' AND match_key IS NOT NULL
+      GROUP BY match_key`,
   );
+  const ratings = new Map(ratingRows.rows.map((r) => [r.match_key, r]));
 
   const byDay = new Map<string, ShowtimeQueryRow[]>();
   for (const row of rows) {
@@ -281,32 +273,40 @@ function venueKey(name: string | null): string {
 /** Upcoming events and currently ongoing events, one row per event (for the front page). */
 export async function getUpcomingEvents({ limit = 60, withinDays = 60 } = {}): Promise<EventRow[]> {
   await connection();
-  return getDb()
-    .prepare(
-      `WITH upcoming AS (
-         SELECT item_id, title, image_url, item_url, venue_name, price_isk, tags, subtitle,
-                (SELECT i.description FROM items i WHERE i.id = v_upcoming.item_id) AS description, source_name,
-                min_age, audience, lat, lng,
-                MIN(starts_at) AS next_start,
-                COUNT(DISTINCT substr(starts_at, 1, 10)) AS date_count,
-                MAX(is_live) AS is_live
-           FROM v_upcoming
-          WHERE category = 'event'
-            AND starts_at < strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '+' || ? || ' days')
-          GROUP BY item_id
-       )
-       SELECT upcoming.*,
-              (SELECT u.url
-                 FROM v_upcoming u
-                WHERE u.item_id = upcoming.item_id
-                  AND u.starts_at = upcoming.next_start
-                ORDER BY u.occurrence_id
-                LIMIT 1) AS occurrence_url
-         FROM upcoming
-        ORDER BY next_start
-        LIMIT ?`,
-    )
-    .all(withinDays, limit) as EventRow[];
+  const result = await query<EventRow>(
+    `WITH in_range AS (
+       SELECT *
+         FROM v_upcoming
+        WHERE category = 'event'
+          AND starts_at < now() + ($1::double precision * interval '1 day')
+     ),
+     counts AS (
+       SELECT item_id, COUNT(DISTINCT starts_at::date)::integer AS date_count,
+              MAX(is_live)::integer AS is_live
+         FROM in_range
+        GROUP BY item_id
+     ),
+     first_rows AS (
+       SELECT DISTINCT ON (item_id)
+              item_id, title, image_url, item_url, venue_name, price_isk, tags, subtitle,
+              description, source_name, min_age, audience, lat, lng, starts_at AS next_start
+         FROM in_range
+        ORDER BY item_id, starts_at, occurrence_id
+     )
+     SELECT first_rows.*, counts.date_count, counts.is_live,
+            (SELECT u.url
+               FROM v_upcoming u
+              WHERE u.item_id = first_rows.item_id
+                AND u.starts_at = first_rows.next_start
+              ORDER BY u.occurrence_id
+              LIMIT 1) AS occurrence_url
+       FROM first_rows
+       JOIN counts USING (item_id)
+      ORDER BY next_start
+      LIMIT $2`,
+    [withinDays, limit],
+  );
+  return result.rows;
 }
 
 /**
@@ -317,33 +317,45 @@ export async function getUpcomingEvents({ limit = 60, withinDays = 60 } = {}): P
  */
 export async function getEventDays({ withinDays = 60 } = {}): Promise<EventRow[]> {
   await connection();
-  return getDb()
-    .prepare(
-      `WITH daily AS (
-         SELECT item_id, title, image_url, item_url, venue_name, price_isk, tags, subtitle,
-                (SELECT i.description FROM items i WHERE i.id = v_upcoming.item_id) AS description, source_name,
-                min_age, audience, lat, lng,
-                MIN(starts_at) AS next_start,
-                COUNT(*)       AS times_that_day,
-                MAX(is_live)   AS is_live
-           FROM v_upcoming
-          WHERE category = 'event'
-            AND starts_at < strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '+' || ? || ' days')
-          GROUP BY item_id, substr(starts_at, 1, 10)
-       )
-       SELECT daily.*,
-              (SELECT u.url
-                 FROM v_upcoming u
-                WHERE u.item_id = daily.item_id
-                  AND substr(u.starts_at, 1, 10) = substr(daily.next_start, 1, 10)
-                ORDER BY u.starts_at, u.occurrence_id
-                LIMIT 1) AS occurrence_url,
-              COUNT(*)     OVER (PARTITION BY item_id)                     AS date_count,
-              ROW_NUMBER() OVER (PARTITION BY item_id ORDER BY next_start) AS day_number
+  const result = await query<EventRow>(
+    `WITH in_range AS (
+       SELECT *
+         FROM v_upcoming
+        WHERE category = 'event'
+          AND starts_at < now() + ($1::double precision * interval '1 day')
+     ),
+     day_counts AS (
+       SELECT item_id, starts_at::date AS event_day, COUNT(*)::integer AS times_that_day
+         FROM in_range
+        GROUP BY item_id, starts_at::date
+     ),
+     daily AS (
+       SELECT DISTINCT ON (item_id, starts_at::date)
+              item_id, title, image_url, item_url, venue_name, price_isk, tags, subtitle,
+              description, source_name, min_age, audience, lat, lng,
+              starts_at AS next_start, starts_at::date AS event_day, is_live
+         FROM in_range
+        ORDER BY item_id, starts_at::date, starts_at, occurrence_id
+     ),
+     daily_with_counts AS (
+       SELECT daily.*, day_counts.times_that_day
          FROM daily
-        ORDER BY next_start, title`,
-    )
-    .all(withinDays) as EventRow[];
+         JOIN day_counts USING (item_id, event_day)
+     )
+     SELECT daily_with_counts.*,
+            (SELECT u.url
+               FROM v_upcoming u
+              WHERE u.item_id = daily_with_counts.item_id
+                AND u.starts_at::date = daily_with_counts.event_day
+              ORDER BY u.starts_at, u.occurrence_id
+              LIMIT 1) AS occurrence_url,
+            COUNT(*) OVER (PARTITION BY item_id)::integer AS date_count,
+            ROW_NUMBER() OVER (PARTITION BY item_id ORDER BY next_start)::integer AS day_number
+       FROM daily_with_counts
+      ORDER BY next_start, title`,
+    [withinDays],
+  );
+  return result.rows;
 }
 
 /**
@@ -352,23 +364,24 @@ export async function getEventDays({ withinDays = 60 } = {}): Promise<EventRow[]
  */
 export async function getOpenSoon(categories: OpenPlace["category"][]): Promise<OpenPlace[]> {
   await connection();
-  const placeholders = categories.map(() => "?").join(", ");
-  // MIN(starts_at) picks each place's earliest slot that hasn't ended yet,
-  // i.e. the current one if it is open now; SQLite returns the other
-  // columns from that same row.
-  return getDb()
-    .prepare(
-      `SELECT o.item_id, o.category, o.title, o.subtitle, o.description, o.provider, o.url,
-              o.image_url, i.price_isk, i.tags, i.min_age, i.audience, o.address, o.lat, o.lng, s.name AS source_name,
-              MIN(o.starts_at) AS starts_at, o.ends_at, o.is_open_now, o.is_tomorrow
+  const result = await query<OpenPlace>(
+    `WITH first_slots AS (
+       SELECT DISTINCT ON (o.item_id)
+              o.item_id, o.category, o.title, o.subtitle, o.description, o.provider, o.url,
+              o.image_url, i.price_isk, i.tags, i.min_age, i.audience, o.address, o.lat, o.lng,
+              s.name AS source_name, o.starts_at, o.ends_at, o.is_open_now, o.is_tomorrow
          FROM v_open_soon o
-         JOIN items i   ON i.id = o.item_id
+         JOIN items i ON i.id = o.item_id
          JOIN sources s ON s.id = i.source_id
-        WHERE o.category IN (${placeholders})
-        GROUP BY o.item_id
-        ORDER BY o.is_open_now DESC, starts_at, o.title`,
-    )
-    .all(...categories) as OpenPlace[];
+        WHERE o.category = ANY($1::text[])
+        ORDER BY o.item_id, o.starts_at, o.ends_at
+     )
+     SELECT *
+       FROM first_slots
+      ORDER BY is_open_now DESC, starts_at, title`,
+    [categories],
+  );
+  return result.rows;
 }
 
 /**
@@ -378,36 +391,37 @@ export async function getOpenSoon(categories: OpenPlace["category"][]): Promise<
  */
 export async function getPlaceDays(categories: OpenPlace["category"][], daysAhead: number): Promise<OpenPlace[]> {
   await connection();
-  const placeholders = categories.map(() => "?").join(", ");
-  // As in getOpenSoon, SQLite returns the other columns from the MIN(starts_at) row.
-  return getDb()
-    .prepare(
-      `SELECT o.item_id, i.category, i.title, i.subtitle, i.description, i.provider, i.url,
-              i.image_url, i.price_isk, i.tags, i.min_age, i.audience, v.address, v.lat, v.lng, s.name AS source_name,
-              MIN(o.starts_at) AS starts_at, o.ends_at, 0 AS is_open_now, 0 AS is_tomorrow
-         FROM occurrences o
-         JOIN v_current_items i ON i.id = o.item_id
-         JOIN sources s         ON s.id = i.source_id
-         LEFT JOIN venues v     ON v.id = COALESCE(o.venue_id, i.venue_id)
-        WHERE i.category IN (${placeholders})
-          AND substr(o.starts_at, 1, 10) >  strftime('%Y-%m-%d', 'now')
-          AND substr(o.starts_at, 1, 10) <= strftime('%Y-%m-%d', 'now', '+' || ? || ' days')
-        GROUP BY o.item_id, substr(o.starts_at, 1, 10)
-        ORDER BY starts_at, i.title`,
-    )
-    .all(...categories, daysAhead) as OpenPlace[];
+  const result = await query<OpenPlace>(
+    `SELECT *
+       FROM (
+         SELECT DISTINCT ON (i.id, o.starts_at::date)
+                o.item_id, i.category, i.title, i.subtitle, i.description, i.provider, i.url,
+                i.image_url, i.price_isk, i.tags, i.min_age, i.audience, v.address, v.lat, v.lng,
+                s.name AS source_name, o.starts_at, o.ends_at, 0 AS is_open_now, 0 AS is_tomorrow
+           FROM occurrences o
+           JOIN v_current_items i ON i.id = o.item_id
+           JOIN sources s ON s.id = i.source_id
+           LEFT JOIN venues v ON v.id = COALESCE(o.venue_id, i.venue_id)
+          WHERE i.category = ANY($1::text[])
+            AND o.starts_at::date > CURRENT_DATE
+            AND o.starts_at::date <= CURRENT_DATE + $2::integer
+          ORDER BY i.id, o.starts_at::date, o.starts_at
+       ) place_days
+      ORDER BY starts_at, title`,
+    [categories, daysAhead],
+  );
+  return result.rows;
 }
 
 /** Our own ideas (scraper/content/ideas.ts) that are in season. */
 export async function getIdeas(): Promise<IdeaRow[]> {
   await connection();
-  return getDb()
-    .prepare(
-      `SELECT id AS item_id, external_id, title, description, url, tags, min_age, audience
-         FROM v_current_items
-        WHERE category = 'idea'`,
-    )
-    .all() as IdeaRow[];
+  const result = await query<IdeaRow>(
+    `SELECT id AS item_id, external_id, title, description, url, tags, min_age, audience
+       FROM v_current_items
+      WHERE category = 'idea'`,
+  );
+  return result.rows;
 }
 
 /**
@@ -421,53 +435,52 @@ export async function getIdeas(): Promise<IdeaRow[]> {
  */
 export async function getMapRows(): Promise<MapRow[]> {
   await connection();
-  return getDb()
-    .prepare(
-      `SELECT v.id AS venue_id, v.name AS venue_name, v.address, v.lat, v.lng,
-              i.id AS item_id, i.category, i.title, i.subtitle, i.url, i.image_url, i.tags,
-              i.min_age, i.audience, MIN(o.starts_at) AS next_start
-         FROM occurrences o
-         JOIN v_current_items i ON i.id = o.item_id
-         JOIN venues v ON v.id = COALESCE(o.venue_id, i.venue_id)
-        WHERE i.category IN ('event', 'movie')
-          AND o.starts_at >= strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
-          AND v.lat IS NOT NULL AND v.lng IS NOT NULL
-        GROUP BY v.id, i.id
+  const result = await query<MapRow>(
+    `SELECT v.id AS venue_id, v.name AS venue_name, v.address, v.lat, v.lng,
+            i.id AS item_id, i.category, i.title, i.subtitle, i.url, i.image_url, i.tags,
+            i.min_age, i.audience, MIN(o.starts_at) AS next_start
+       FROM occurrences o
+       JOIN v_current_items i ON i.id = o.item_id
+       JOIN venues v ON v.id = COALESCE(o.venue_id, i.venue_id)
+      WHERE i.category IN ('event', 'movie')
+        AND o.starts_at >= now()
+        AND v.lat IS NOT NULL AND v.lng IS NOT NULL
+      GROUP BY v.id, v.name, v.address, v.lat, v.lng,
+               i.id, i.category, i.title, i.subtitle, i.url, i.image_url, i.tags,
+               i.min_age, i.audience
 
-       UNION ALL
+     UNION ALL
 
-       SELECT v.id, v.name, v.address, v.lat, v.lng,
-              i.id, i.category, i.title, i.subtitle, i.url, i.image_url, i.tags,
-              i.min_age, i.audience, NULL
-         FROM v_current_items i
-         JOIN venues v ON v.id = i.venue_id
-        WHERE i.category NOT IN ('event', 'movie', 'idea')
-          AND ((v.lat IS NOT NULL AND v.lng IS NOT NULL) OR i.category = 'pool')
+     SELECT v.id, v.name, v.address, v.lat, v.lng,
+            i.id, i.category, i.title, i.subtitle, i.url, i.image_url, i.tags,
+            i.min_age, i.audience, NULL::timestamptz
+       FROM v_current_items i
+       JOIN venues v ON v.id = i.venue_id
+      WHERE i.category NOT IN ('event', 'movie', 'idea')
+        AND ((v.lat IS NOT NULL AND v.lng IS NOT NULL) OR i.category = 'pool')
 
-        ORDER BY next_start, title`,
-    )
-    .all() as MapRow[];
+      ORDER BY next_start, title`,
+  );
+  return result.rows;
 }
 
 /** When the scraper last finished successfully (ISO string), or null. */
 export async function getLastUpdated(): Promise<string | null> {
   await connection();
-  const row = getDb()
-    .prepare(`SELECT MAX(finished_at) AS last FROM scrape_runs WHERE status = 'ok'`)
-    .get() as { last: string | null };
-  return row.last;
+  const result = await query<{ last: string | null }>(
+    `SELECT MAX(finished_at) AS last FROM scrape_runs WHERE status = 'ok'`,
+  );
+  return result.rows[0]?.last ?? null;
 }
 
 /** Names of every source that has scraped successfully, for the footer. */
 export async function getSourceNames(): Promise<string[]> {
   await connection();
-  const rows = getDb()
-    .prepare(
-      `SELECT DISTINCT s.name FROM sources s
-         JOIN scrape_runs r ON r.source_id = s.id AND r.status = 'ok'
-        WHERE s.base_url <> ''  -- our own ideas aren't a "source"
-        ORDER BY s.name`,
-    )
-    .all() as { name: string }[];
-  return rows.map((r) => r.name);
+  const result = await query<{ name: string }>(
+    `SELECT DISTINCT s.name FROM sources s
+       JOIN scrape_runs r ON r.source_id = s.id AND r.status = 'ok'
+      WHERE s.base_url <> ''
+      ORDER BY s.name`,
+  );
+  return result.rows.map((row) => row.name);
 }
