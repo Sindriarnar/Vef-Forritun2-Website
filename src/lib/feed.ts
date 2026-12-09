@@ -1,4 +1,4 @@
-import type { FeedItem } from "./feed-types";
+import { OTHER_DEAL_TAG, type FeedItem } from "./feed-types";
 import { dateParts, formatDay, formatDayHeading, formatPrice, formatTime } from "./format";
 import {
   getActiveDeals,
@@ -22,11 +22,12 @@ import {
 
 export function dealToItem(deal: DealRow): FeedItem {
   const food = deal.category === "food_deal";
+  const other = !food && Boolean(deal.tags?.split(",").includes(OTHER_DEAL_TAG));
   return {
     id: `deal-${deal.item_id}`,
     kind: "deal",
-    category: food ? "matur" : "afthreying",
-    categoryLabel: food ? "Matur & drykkur" : "Afþreying",
+    category: food ? "matur" : other ? "onnur" : "afthreying",
+    categoryLabel: food ? "Matur & drykkur" : other ? OTHER_DEAL_TAG : "Afþreying",
     place: deal.provider ?? deal.source_name,
     placeDetail: `Tilboð á ${deal.source_name}`,
     title: deal.title,
@@ -42,6 +43,13 @@ export function dealToItem(deal: DealRow): FeedItem {
         : null,
     priceNote: null,
     discountPercent: deal.discount_percent || null,
+    savedLabel:
+      deal.original_price_isk && deal.price_isk != null && deal.original_price_isk > deal.price_isk
+        ? formatPrice(deal.original_price_isk - deal.price_isk)
+        : null,
+    soldCount: deal.sold_count,
+    stockLeft: deal.stock_left,
+    endsAt: deal.valid_until,
     tag: null,
     whenLabel: null,
     isLive: false,

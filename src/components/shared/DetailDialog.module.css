@@ -484,6 +484,43 @@
   height: 16px;
 }
 
+/* Deal: savings, sold/left bar and time left */
+.dealStock {
+  margin-top: 8px;
+}
+
+.saved {
+  margin: 0 0 12px;
+  color: var(--ok);
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.stockBar {
+  height: 8px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--bg-3);
+}
+
+.stockBar span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+}
+
+.stockText {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 12px;
+  margin: 8px 0 0;
+  color: var(--muted);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
 .note {
   margin: 10px 0 0;
   color: var(--muted);

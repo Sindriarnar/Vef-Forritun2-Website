@@ -97,6 +97,8 @@ CREATE TABLE IF NOT EXISTS items (
                       )),                 -- NULL = for teens and adults
   valid_from          TEXT,               -- for deals
   valid_until         TEXT,               -- for deals
+  sold_count          INTEGER,            -- deals: how many have been bought, when the source says
+  stock_left          INTEGER,            -- deals: how many are still for sale, when the source says
   -- Which version of the source page the row was built from (e.g. its
   -- "last modified" time). Lets a slow source skip pages that haven't
   -- changed since the last run (see scraper/sources/sundlaugar.ts).
@@ -318,8 +320,11 @@ SELECT
   i.original_price_isk,
   i.discount_percent,
   i.valid_until,
+  i.sold_count,
+  i.stock_left,
   i.min_age,
   i.audience,
+  i.tags,
   s.name        AS source_name
 FROM v_current_items i
 JOIN sources s ON s.id = i.source_id

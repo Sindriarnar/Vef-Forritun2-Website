@@ -46,23 +46,20 @@ export async function query<Row extends QueryResultRow = QueryResultRow>(
   return getDb().query<Row>(text, [...values]);
 }
 
-export async function withTransaction<Result>(
-  operation: (client: PoolClient) => Promise<Result>,
-): Promise<Result> {
-  await ensureSchema();
-  const client = await getDb().connect();
-  try {
-    await client.query("BEGIN");
-    const result = await operation(client);
-    await client.query("COMMIT");
-    return result;
-  } catch (error) {
-    await client.query("ROLLBACK");
-    throw error;
-  } finally {
-    client.release();
-  }
-}
+/**
+ * Columns added to db/schema.sql after the first version. CREATE TABLE IF
+ * NOT EXISTS skips tables that already exist, so databases created before
+ * get them here (before the views that use them are re-created).
+ */
+const ADDED_COLUMNS: { table: string; column: string; definition: string }[] = [
+  { table: "items", column: "min_age", definition: "INTEGER" },
+  { table: "items", column: "audience", definition: "TEXT CHECK (audience IN ('born', 'fjolskylda'))" },
+  { table: "items", column: "version", definition: "TEXT" },
+  { table: "items", column: "sold_count", definition: "INTEGER" },
+  { table: "items", column: "stock_left", definition: "INTEGER" },
+	{ table: "items", column: "schedule_text", definition: "TEXT" },
+  { table: "accounts", column: "display_name", definition: "TEXT" },
+];
 
 export async function closeDb(): Promise<void> {
   const pool = globalForDb.__hvadPgPool;

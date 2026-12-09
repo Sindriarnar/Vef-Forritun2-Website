@@ -18,6 +18,27 @@
   margin: 0;
 }
 
+.map-location {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+
+.map-location [role="status"] {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.map-distance {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.map-item-copy .map-distance {
+  white-space: normal;
+}
+
 .map-workspace {
   display: grid;
   grid-template-columns: 300px minmax(0, 1fr);
@@ -181,6 +202,13 @@
 
 .map-geocoding-attribution a {
   text-decoration: underline;
+}
+
+.map-user-location {
+  background: #2167d5;
+  border: 2px solid #fff;
+  border-radius: 50%;
+  box-shadow: 0 0 0 4px rgb(33 103 213 / 0.3), 0 1px 4px rgb(0 0 0 / 0.4);
 }
 
 .map-pin span {

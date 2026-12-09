@@ -92,6 +92,7 @@ export function onWeekend(item: FeedItem, cal: Calendar): boolean {
 export function fitsMood(item: FeedItem, mood: Mood): boolean {
   const tags = tagText(item);
   const forKids = item.audience === "born";
+  if (item.category === "onnur") return false; // product deals aren't something to go and do
   switch (mood) {
     case "okeypis":
       return item.free === true;

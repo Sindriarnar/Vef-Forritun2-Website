@@ -46,7 +46,7 @@ const RULES: Rule[] = [
         items.filter((i) => {
           const price = priceValue(i);
           return (
-            (i.kind === "event" || i.kind === "activity" || i.kind === "deal") &&
+            (i.kind === "event" || i.kind === "activity" || (i.kind === "deal" && i.category !== "onnur")) &&
             onWeekend(i, cal) &&
             price != null &&
             price <= 5000
@@ -92,7 +92,10 @@ const RULES: Rule[] = [
     blurb: "Mesti afslátturinn í dag",
     tone: "green",
     pick: (items) =>
-      items.filter((i) => i.kind === "deal" && i.discountPercent).sort((a, b) => b.discountPercent! - a.discountPercent!),
+      // Product deals ("Önnur tilboð") have their own category; this row is for things to do.
+      items
+        .filter((i) => i.kind === "deal" && i.category !== "onnur" && i.discountPercent)
+        .sort((a, b) => b.discountPercent! - a.discountPercent!),
   },
 ];
 

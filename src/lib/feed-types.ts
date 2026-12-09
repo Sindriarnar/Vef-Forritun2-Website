@@ -3,7 +3,7 @@
 // No server-only imports here.
 
 /** The "story" circles at the top of the feed. */
-export type FeedCategory = "matur" | "bio" | "vidburdir" | "tonlist" | "afthreying" | "sund" | "hugmyndir";
+export type FeedCategory = "matur" | "bio" | "vidburdir" | "tonlist" | "afthreying" | "sund" | "hugmyndir" | "onnur";
 
 export const CATEGORIES: { id: FeedCategory; label: string }[] = [
   { id: "afthreying", label: "Afþreying" },
@@ -13,7 +13,14 @@ export const CATEGORIES: { id: FeedCategory; label: string }[] = [
   { id: "matur", label: "Matur & drykkur" },
   { id: "sund", label: "Sund" },
   { id: "hugmyndir", label: "Hugmyndir" },
+  { id: "onnur", label: "Önnur tilboð" },
 ];
+
+/**
+ * Tag the deal scrapers put on deals that aren't something to go and do
+ * (products, gift cards, health products...). Those show as "Önnur tilboð".
+ */
+export const OTHER_DEAL_TAG = "Önnur tilboð";
 
 /**
  * Is the item in this category? Every item has one main category, and
@@ -37,20 +44,21 @@ export const AGE_GROUPS: { id: AgeGroup; label: string; hint: string }[] = [
   { id: "0-14", label: "0–14 ára", hint: "Allt sem krakkar mega: ekkert áfengi og ekkert sem er bannað yngri en 15 ára." },
   { id: "fjolskylda", label: "Fjölskyldan", hint: "Það sem er sérstaklega fyrir börn og fjölskyldur: sund, afþreying, fjölskyldusýningar og barnamyndir." },
   { id: "15-19", label: "15–19 ára", hint: "Ekkert með áfengi. Viðburðir með 18 ára aldurstakmarki eru merktir 18+." },
-  { id: "20+", label: "20+", hint: "Allt fyrir fullorðna, líka happy hour, barir og tilboð með áfengi." },
+  { id: "20+", label: "20+", hint: "Bara það sem er fyrir 20 ára og eldri: happy hour og tilboð eða viðburðir með áfengi." },
 ];
 
 type AgeFields = { minAge?: number | null; audience?: Audience | null; kind?: string };
 
 /**
- * Does an item suit this age group? The age groups only take away what
- * isn't allowed or meant for that age, so most things show in all of them:
+ * Does an item suit this age group? The first three only take away what
+ * isn't allowed or meant for that age, so most things show in them:
  *  - 0–14: everything except alcohol and age limits above 14. A movie
  *    whose rating we don't know is left out, to be on the safe side.
  *  - Fjölskyldan: only what is made for children or families (pools,
  *    activities, family shows, films allowed from 9 or younger...)
  *  - 15–19: everything except children-only things and 20+ (alcohol)
- *  - 20+: everything except children-only things
+ *  - 20+: only things for 20 and older (happy hour, alcohol), not
+ *    everything adults may go to
  */
 export function fitsAgeGroup(item: AgeFields, group: AgeGroup): boolean {
   const minAge = item.minAge ?? 0;
@@ -64,7 +72,7 @@ export function fitsAgeGroup(item: AgeFields, group: AgeGroup): boolean {
     case "15-19":
       return item.audience !== "born" && minAge < 20;
     case "20+":
-      return item.audience !== "born";
+      return minAge >= 20;
   }
 }
 
@@ -107,6 +115,11 @@ export interface FeedItem {
   originalPriceLabel: string | null;
   priceNote: string | null; // "á tilboði", "frá"
   discountPercent: number | null;
+  /** Deals: "Þú sparar 9.507 kr." details, when the source shows them. */
+  savedLabel?: string | null; // "9.507 kr."
+  soldCount?: number | null;
+  stockLeft?: number | null;
+  endsAt?: string | null; // when the offer ends, ISO
   tag: string | null; // label on the image when there is no discount
   whenLabel: string | null; // "Opið til 22:00", "mið. 11. nóv. kl. 20:00"
   isLive: boolean; // open / happening right now

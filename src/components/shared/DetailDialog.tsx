@@ -184,6 +184,7 @@ function Details({ item, onClose }: { item: FeedItem; onClose: () => void }) {
                   <Icon name="heart" />
                 </button>
               </div>
+              {item.kind === "deal" && <DealStock item={item} />}
               <div className={styles.actions}>
                 {item.url && (
                   <a className={styles.primary} href={item.url} target="_blank" rel="noopener noreferrer">
@@ -254,6 +255,46 @@ function Details({ item, onClose }: { item: FeedItem; onClose: () => void }) {
       </div>
     </div>
   );
+}
+
+/**
+ * "Þú sparar 9.507 kr.", how much of the stock is sold and how long the
+ * offer has left, like the deal sites show it. Each part only when known.
+ */
+function DealStock({ item }: { item: FeedItem }) {
+  const sold = item.soldCount ?? null;
+  const left = item.stockLeft ?? null;
+  const ends = item.endsAt ? timeLeft(item.endsAt, new Date()) : null;
+  const total = sold !== null && left !== null ? sold + left : 0;
+  const counts = [sold !== null && `${sold} seld`, left !== null && `${left} eftir`].filter(Boolean).join(" · ");
+  if (!item.savedLabel && !counts && !ends) return null;
+
+  return (
+    <div className={styles.dealStock}>
+      {item.savedLabel && <p className={styles.saved}>Þú sparar {item.savedLabel}</p>}
+      {total > 0 && (
+        <div className={styles.stockBar} aria-hidden="true">
+          <span style={{ width: `${Math.max(4, Math.round((sold! / total) * 100))}%` }} />
+        </div>
+      )}
+      {(counts || ends) && (
+        <p className={styles.stockText}>
+          <span>{counts}</span>
+          {ends && <span>{ends}</span>}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** "13 d 8 klst eftir", "5 klst 20 mín eftir"; null when the end is past or unknown. */
+function timeLeft(endsAt: string, now: Date): string | null {
+  const minutes = Math.floor((Date.parse(endsAt) - now.getTime()) / 60_000);
+  if (!Number.isFinite(minutes) || minutes <= 0) return null;
+  const days = Math.floor(minutes / 1440);
+  const hours = Math.floor((minutes % 1440) / 60);
+  if (days > 0) return `${days} d ${hours} klst eftir`;
+  return hours > 0 ? `${hours} klst ${minutes % 60} mín eftir` : `${minutes} mín eftir`;
 }
 
 function capitalise(text: string): string {
