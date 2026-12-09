@@ -97,6 +97,15 @@
 .map-item-copy {
   display: grid;
   min-width: 0;
+  flex: 1;
+}
+
+.map-item-cta {
+  flex: 0 0 auto;
+  margin-left: auto;
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 600;
 }
 
 .map-item-copy strong {
@@ -240,20 +249,34 @@
   list-style: none;
 }
 
-.map-popup-list a {
+.map-popup-list button {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
   color: var(--accent);
-  font-weight: 600;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.map-popup-list button:hover strong,
+.map-popup-list button:focus-visible strong {
+  text-decoration: underline;
+}
+
+.map-popup-list button span {
+  flex: 0 0 auto;
+  font-size: 11px;
 }
 
 .map-popup-list small {
   display: block;
   color: var(--muted);
-}
-
-.map-popup-more {
-  margin: 6px 0 0;
-  color: var(--muted);
-  font-size: 12px;
 }
 
 .map-canvas.leaflet-container {

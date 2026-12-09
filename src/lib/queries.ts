@@ -74,6 +74,7 @@ export interface EventRow extends AgeColumns {
   // Only from getEventDays (one row per event per day):
   times_that_day?: number;
   day_number?: number; // 1 = the event's first day in the list
+  performance_times: string | null; // comma-separated distinct times for next_start's day
 }
 
 export interface OpenPlace extends AgeColumns {
@@ -115,11 +116,18 @@ export interface MapRow extends AgeColumns {
   lng: number | null;
   item_id: number;
   category: string;
+  match_key: string | null;
   title: string;
   subtitle: string | null;
+  description: string | null;
   url: string;
   image_url: string | null;
   tags: string | null;
+  provider: string | null;
+  price_isk: number | null;
+  original_price_isk: number | null;
+  discount_percent: number | null;
+  source_name: string;
   next_start: string | null; // events and movies: the next date at this place
 }
 

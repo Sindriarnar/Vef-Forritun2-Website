@@ -42,6 +42,13 @@ const EVENING = "17:00";
 const tagText = (item: FeedItem) => `${item.categoryLabel} ${(item.tags ?? []).join(" ")}`;
 const hour = (item: FeedItem) => item.startsAt?.slice(11, 16) ?? null;
 
+export function eventStartTimes(item: FeedItem): string[] {
+  if (item.kind !== "event") return [];
+  if (item.performanceTimes?.length) return item.performanceTimes;
+  const start = hour(item);
+  return start ? [start] : [];
+}
+
 const CALM = /sýning|safn|klassík|kammer|kór|bókmennt|ljóð|jazz|djass|blús|handverk|sígild/i;
 const LOUD = /rokk|popp|rapp|diskó|uppistand|dægurl|experimental|tribute|partí|dj/i;
 const DATE = /leikhús|tónleik|tónlist|uppistand|jazz|djass|óper|söngleik|klassík|sinfón/i;
@@ -67,7 +74,7 @@ export function fitsWhen(item: FeedItem, when: When, cal: Calendar): boolean {
 export function isEvening(item: FeedItem): boolean {
   if (item.kind === "happy_hour" || item.kind === "restaurant") return true;
   if (item.kind === "movie") return (item.showtimes ?? []).some((s) => s.time >= EVENING);
-  if (item.kind === "event") return (hour(item) ?? "") >= EVENING;
+  if (item.kind === "event") return eventStartTimes(item).some((time) => time >= EVENING);
   return false;
 }
 
@@ -95,7 +102,7 @@ export function fitsMood(item: FeedItem, mood: Mood): boolean {
       if (item.kind === "restaurant" || item.kind === "happy_hour") return true;
       if (item.kind === "movie") return true;
       if (item.kind === "deal") return item.category === "matur";
-      if (item.kind === "event") return (hour(item) ?? "") >= "18:00" || DATE.test(tags);
+      if (item.kind === "event") return eventStartTimes(item).some((time) => time >= "18:00") || DATE.test(tags);
       if (item.kind === "idea") return /par|stefnum|rómant/i.test(tags);
       return false;
     case "rolegt":
