@@ -1,41 +1,42 @@
-import type Database from "better-sqlite3";
+import type { PoolClient } from "pg";
 import type { Audience, Category, PreviousItems, ScrapedItem, Source, VenueDetails } from "../types";
+import { query, withTransaction } from "../../src/lib/db";
 import { resolveAges } from "./ages";
 import { matchKey } from "./text";
 
-type DB = Database.Database;
-
 /** Inserts the source if it is new and returns its id. */
-export function ensureSource(db: DB, source: Source): number {
-  const row = db
-    .prepare(
-      `INSERT INTO sources (slug, name, base_url)
-       VALUES (@slug, @name, @baseUrl)
-       ON CONFLICT (slug) DO UPDATE SET name = excluded.name, base_url = excluded.base_url
-       RETURNING id`,
-    )
-    .get({ slug: source.slug, name: source.name, baseUrl: source.baseUrl }) as { id: number };
-  return row.id;
+export async function ensureSource(source: Source): Promise<number> {
+  const result = await query<{ id: number }>(
+    `INSERT INTO sources (slug, name, base_url)
+     VALUES ($1, $2, $3)
+     ON CONFLICT (slug) DO UPDATE SET name = EXCLUDED.name, base_url = EXCLUDED.base_url
+     RETURNING id`,
+    [source.slug, source.name, source.baseUrl],
+  );
+  return result.rows[0].id;
 }
 
-export function startRun(db: DB, sourceId: number): number {
-  const result = db.prepare(`INSERT INTO scrape_runs (source_id) VALUES (?)`).run(sourceId);
-  return Number(result.lastInsertRowid);
+export async function startRun(sourceId: number): Promise<number> {
+  const result = await query<{ id: number }>(
+    `INSERT INTO scrape_runs (source_id) VALUES ($1) RETURNING id`,
+    [sourceId],
+  );
+  return result.rows[0].id;
 }
 
-export function finishRun(
-  db: DB,
+export async function finishRun(
   runId: number,
   outcome: { status: "ok" | "failed"; itemsFound: number; error?: string },
-) {
-  db.prepare(
+): Promise<void> {
+  await query(
     `UPDATE scrape_runs
-        SET finished_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now'),
-            status      = @status,
-            items_found = @itemsFound,
-            error       = @error
-      WHERE id = @runId`,
-  ).run({ runId, status: outcome.status, itemsFound: outcome.itemsFound, error: outcome.error ?? null });
+        SET finished_at = now(),
+            status = $1,
+            items_found = $2,
+            error = $3
+      WHERE id = $4`,
+    [outcome.status, outcome.itemsFound, outcome.error ?? null, runId],
+  );
 }
 
 /**
@@ -43,15 +44,8 @@ export function finishRun(
  * PreviousItems). Occurrences aren't included; recurring sources may
  * retain the source text needed to regenerate upcoming dates.
  */
-export function loadPrevious(db: DB, sourceId: number): PreviousItems {
-  const rows = db
-    .prepare(
-      `SELECT i.*, v.name AS venue_name, v.address, v.lat, v.lng, v.url AS venue_url
-         FROM items i
-         LEFT JOIN venues v ON v.id = i.venue_id
-        WHERE i.source_id = ?`,
-    )
-    .all(sourceId) as {
+export async function loadPrevious(sourceId: number): Promise<PreviousItems> {
+  const result = await query<{
     external_id: string;
     category: Category;
     title: string;
@@ -75,10 +69,16 @@ export function loadPrevious(db: DB, sourceId: number): PreviousItems {
     lat: number | null;
     lng: number | null;
     venue_url: string | null;
-  }[];
+  }>(
+    `SELECT i.*, v.name AS venue_name, v.address, v.lat, v.lng, v.url AS venue_url
+       FROM items i
+       LEFT JOIN venues v ON v.id = i.venue_id
+      WHERE i.source_id = $1`,
+    [sourceId],
+  );
 
   return new Map(
-    rows.map((row) => [
+    result.rows.map((row) => [
       row.external_id,
       {
         externalId: row.external_id,
@@ -107,19 +107,19 @@ export function loadPrevious(db: DB, sourceId: number): PreviousItems {
 }
 
 function parseScheduleText(value: string | null): string[] | undefined {
-	if (!value || value === "undefined") return undefined;
+  if (!value || value === "undefined") return undefined;
 
-	try {
-		const parsed: unknown = JSON.parse(value);
+  try {
+    const parsed: unknown = JSON.parse(value);
 
-		if (!Array.isArray(parsed) || !parsed.every((line) => typeof line === "string")) {
-			return undefined;
-		}
+    if (!Array.isArray(parsed) || !parsed.every((line) => typeof line === "string")) {
+      return undefined;
+    }
 
-		return parsed;
-	} catch {
-		return undefined;
-	}
+    return parsed;
+  } catch {
+    return undefined;
+  }
 }
 
 /**
@@ -130,113 +130,108 @@ function parseScheduleText(value: string | null): string[] | undefined {
  *  - venues are created on first sight; known details (address,
  *    coordinates) are filled in but never overwritten with NULL
  */
-export function saveItems(db: DB, sourceId: number, items: ScrapedItem[]) {
-  const upsertVenue = db.prepare(
-    `INSERT INTO venues (name, address, lat, lng, url)
-     VALUES (@name, @address, @lat, @lng, @url)
-     ON CONFLICT (name) DO UPDATE SET
-        address = COALESCE(excluded.address, venues.address),
-        lat     = COALESCE(excluded.lat, venues.lat),
-        lng     = COALESCE(excluded.lng, venues.lng),
-        url     = COALESCE(excluded.url, venues.url)
-     RETURNING id`,
-  );
-
-  const upsertItem = db.prepare(
-    `INSERT INTO items (
-        source_id, external_id, category, title, match_key, subtitle, description, url,
-        image_url, provider, venue_id, price_isk, original_price_isk,
-        discount_percent, tags, min_age, audience, valid_from, valid_until, version, schedule_text
-     ) VALUES (
-        @sourceId, @externalId, @category, @title, @matchKey, @subtitle, @description, @url,
-        @imageUrl, @provider, @venueId, @priceIsk, @originalPriceIsk,
-        @discountPercent, @tags, @minAge, @audience, @validFrom, @validUntil, @version, @scheduleText
-     )
-     ON CONFLICT (source_id, external_id) DO UPDATE SET
-        category           = excluded.category,
-        title              = excluded.title,
-        match_key          = excluded.match_key,
-        subtitle           = excluded.subtitle,
-        description        = excluded.description,
-        url                = excluded.url,
-        image_url          = excluded.image_url,
-        provider           = excluded.provider,
-        venue_id           = excluded.venue_id,
-        price_isk          = excluded.price_isk,
-        original_price_isk = excluded.original_price_isk,
-        discount_percent   = excluded.discount_percent,
-        tags               = excluded.tags,
-        min_age            = excluded.min_age,
-        audience           = excluded.audience,
-        version            = excluded.version,
-        schedule_text      = excluded.schedule_text,
-        valid_from        = excluded.valid_from,
-        valid_until        = excluded.valid_until,
-        last_seen_at       = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
-     RETURNING id`,
-  );
-
-  const deleteOccurrences = db.prepare(`DELETE FROM occurrences WHERE item_id = ?`);
-  const insertOccurrence = db.prepare(
-    `INSERT OR IGNORE INTO occurrences (item_id, starts_at, ends_at, venue_id, url, note)
-     VALUES (@itemId, @startsAt, @endsAt, @venueId, @url, @note)`,
-  );
-
-  const venueId = (name: string | null | undefined, details: VenueDetails = {}): number | null => {
-    const trimmed = name?.trim();
-    if (!trimmed) return null;
-    const row = upsertVenue.get({
-      name: trimmed,
-      address: details.address ?? null,
-      lat: details.lat ?? null,
-      lng: details.lng ?? null,
-      url: details.url ?? null,
-    }) as { id: number };
-    return row.id;
-  };
-
-  const saveAll = db.transaction((rows: ScrapedItem[]) => {
-    for (const item of rows) {
+export async function saveItems(sourceId: number, items: ScrapedItem[]): Promise<void> {
+  await withTransaction(async (client) => {
+    for (const item of items) {
       const ages = resolveAges(item);
-      const { id: itemId } = upsertItem.get({
-        sourceId,
-        externalId: item.externalId,
-        category: item.category,
-        title: item.title,
-        matchKey: matchKey(item.title),
-        subtitle: item.subtitle ?? null,
-        description: item.description ?? null,
-        url: item.url,
-        imageUrl: item.imageUrl ?? null,
-        provider: item.provider ?? null,
-        venueId: venueId(item.venue, item.venueDetails),
-        priceIsk: item.priceIsk ?? null,
-        originalPriceIsk: item.originalPriceIsk ?? null,
-        discountPercent: item.discountPercent ?? null,
-        tags: item.tags?.length ? item.tags.join(",") : null,
-        minAge: ages.minAge,
-        audience: ages.audience,
-        validFrom: item.validFrom ?? null,
-        validUntil: item.validUntil ?? null,
-        version: item.version ?? null,
-        scheduleText: item.scheduleText === undefined ? null : JSON.stringify(item.scheduleText),
-      }) as { id: number };
+      const venueId = await upsertVenue(client, item.venue, item.venueDetails);
+      const upsertedItem = await client.query<{ id: number }>(
+        `INSERT INTO items (
+            source_id, external_id, category, title, match_key, subtitle, description, url,
+            image_url, provider, venue_id, price_isk, original_price_isk,
+            discount_percent, tags, min_age, audience, valid_from, valid_until, version, schedule_text
+         ) VALUES (
+            $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15,
+            $16, $17, $18, $19, $20, $21
+         )
+         ON CONFLICT (source_id, external_id) DO UPDATE SET
+            category = EXCLUDED.category,
+            title = EXCLUDED.title,
+            match_key = EXCLUDED.match_key,
+            subtitle = EXCLUDED.subtitle,
+            description = EXCLUDED.description,
+            url = EXCLUDED.url,
+            image_url = EXCLUDED.image_url,
+            provider = EXCLUDED.provider,
+            venue_id = EXCLUDED.venue_id,
+            price_isk = EXCLUDED.price_isk,
+            original_price_isk = EXCLUDED.original_price_isk,
+            discount_percent = EXCLUDED.discount_percent,
+            tags = EXCLUDED.tags,
+            min_age = EXCLUDED.min_age,
+            audience = EXCLUDED.audience,
+            version = EXCLUDED.version,
+            schedule_text = EXCLUDED.schedule_text,
+            valid_from = EXCLUDED.valid_from,
+            valid_until = EXCLUDED.valid_until,
+            last_seen_at = now()
+         RETURNING id`,
+        [
+          sourceId,
+          item.externalId,
+          item.category,
+          item.title,
+          matchKey(item.title),
+          item.subtitle ?? null,
+          item.description ?? null,
+          item.url,
+          item.imageUrl ?? null,
+          item.provider ?? null,
+          venueId,
+          item.priceIsk ?? null,
+          item.originalPriceIsk ?? null,
+          item.discountPercent ?? null,
+          item.tags?.length ? item.tags.join(",") : null,
+          ages.minAge,
+          ages.audience,
+          item.validFrom ?? null,
+          item.validUntil ?? null,
+          item.version ?? null,
+          item.scheduleText === undefined ? null : JSON.stringify(item.scheduleText),
+        ],
+      );
+      const itemId = upsertedItem.rows[0].id;
 
       if (item.occurrences !== undefined) {
-        deleteOccurrences.run(itemId);
-        for (const occ of item.occurrences) {
-          insertOccurrence.run({
-            itemId,
-            startsAt: occ.startsAt,
-            endsAt: occ.endsAt ?? null,
-            venueId: venueId(occ.venue, occ.venueDetails),
-            url: occ.url ?? null,
-            note: occ.note ?? null,
-          });
+        await client.query(`DELETE FROM occurrences WHERE item_id = $1`, [itemId]);
+        for (const occurrence of item.occurrences) {
+          const occurrenceVenueId = await upsertVenue(client, occurrence.venue, occurrence.venueDetails);
+          await client.query(
+            `INSERT INTO occurrences (item_id, starts_at, ends_at, venue_id, url, note)
+             VALUES ($1, $2, $3, $4, $5, $6)
+             ON CONFLICT (item_id, starts_at, venue_id) DO NOTHING`,
+            [
+              itemId,
+              occurrence.startsAt,
+              occurrence.endsAt ?? null,
+              occurrenceVenueId,
+              occurrence.url ?? null,
+              occurrence.note ?? null,
+            ],
+          );
         }
       }
     }
   });
+}
 
-  saveAll(items);
+async function upsertVenue(
+  client: PoolClient,
+  name: string | null | undefined,
+  details: VenueDetails = {},
+): Promise<number | null> {
+  const trimmed = name?.trim();
+  if (!trimmed) return null;
+  const result = await client.query<{ id: number }>(
+    `INSERT INTO venues (name, address, lat, lng, url)
+     VALUES ($1, $2, $3, $4, $5)
+     ON CONFLICT (name) DO UPDATE SET
+       address = COALESCE(EXCLUDED.address, venues.address),
+       lat = COALESCE(EXCLUDED.lat, venues.lat),
+       lng = COALESCE(EXCLUDED.lng, venues.lng),
+       url = COALESCE(EXCLUDED.url, venues.url)
+     RETURNING id`,
+    [trimmed, details.address ?? null, details.lat ?? null, details.lng ?? null, details.url ?? null],
+  );
+  return result.rows[0].id;
 }

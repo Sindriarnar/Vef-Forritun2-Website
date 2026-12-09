@@ -1,74 +1,75 @@
-import Database from "better-sqlite3";
 import fs from "node:fs";
 import path from "node:path";
+import { Pool, types, type PoolClient, type QueryResult, type QueryResultRow } from "pg";
 
-/**
- * Shared SQLite connection, used both by the Next.js server and by the
- * scraper (`npm run scrape`). Never import this from a client component.
- *
- * The file location comes from DATABASE_PATH (see .env.example).
- */
+type GlobalWithDb = typeof globalThis & {
+  __hvadPgPool?: Pool;
+  __hvadPgSchema?: Promise<void>;
+};
 
-type DB = Database.Database;
+const globalForDb = globalThis as GlobalWithDb;
 
-// Keep one connection per process. In `next dev` modules are reloaded on
-// every change, so the connection is stashed on globalThis to avoid
-// opening a new one on each hot reload.
-const globalForDb = globalThis as unknown as { __hvadDb?: DB };
+types.setTypeParser(1184, (value) => toIso(new Date(value)));
 
-export function getDb(): DB {
-  if (!globalForDb.__hvadDb) {
-    globalForDb.__hvadDb = openDb();
-  }
-  return globalForDb.__hvadDb;
-}
-
-function openDb(): DB {
-  // The location is configurable at runtime, so tell Turbopack not to try
-  // to trace (and bundle) whatever folder it might point to.
-  const dbPath = path.resolve(
-    /*turbopackIgnore: true*/ process.cwd(),
-    process.env.DATABASE_PATH ?? "./data/hvad.db",
-  );
-  fs.mkdirSync(path.dirname(dbPath), { recursive: true });
-
-  const db = new Database(dbPath);
-  // WAL lets the website read while the scraper is writing.
-  db.pragma("journal_mode = WAL");
-  db.pragma("foreign_keys = ON");
-  db.pragma("busy_timeout = 5000");
-
-  migrate(db);
-  return db;
-}
-
-/** Runs db/schema.sql. Every statement in it is idempotent. */
-export function migrate(db: DB) {
-  addMissingColumns(db);
-  const schemaPath = path.join(process.cwd(), "db", "schema.sql");
-  db.exec(fs.readFileSync(schemaPath, "utf8"));
-}
-
-/**
- * Columns added to db/schema.sql after the first version. CREATE TABLE IF
- * NOT EXISTS skips tables that already exist, so databases created before
- * get them here (before the views that use them are re-created).
- */
-const ADDED_COLUMNS: { table: string; column: string; definition: string }[] = [
-  { table: "items", column: "min_age", definition: "INTEGER" },
-  { table: "items", column: "audience", definition: "TEXT CHECK (audience IN ('born', 'fjolskylda'))" },
-  { table: "items", column: "version", definition: "TEXT" },
-	{ table: "items", column: "schedule_text", definition: "TEXT" },
-  { table: "accounts", column: "display_name", definition: "TEXT" },
-];
-
-function addMissingColumns(db: DB) {
-  for (const { table, column, definition } of ADDED_COLUMNS) {
-    const columns = db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
-    // No columns = the table doesn't exist yet; schema.sql creates it with everything.
-    if (columns.length && !columns.some((c) => c.name === column)) {
-      db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+export function getDb(): Pool {
+  if (!globalForDb.__hvadPgPool) {
+    const connectionString = process.env.DATABASE_URL;
+    if (!connectionString) {
+      throw new Error("DATABASE_URL must be set to connect to the Supabase PostgreSQL database");
     }
+    globalForDb.__hvadPgPool = new Pool({ connectionString });
+  }
+  return globalForDb.__hvadPgPool;
+}
+
+/** Creates the schema once per process before the app or scraper queries it. */
+export async function ensureSchema(): Promise<void> {
+  if (!globalForDb.__hvadPgSchema) {
+    const schemaPath = path.join(process.cwd(), "db", "schema.postgres.sql");
+    const schema = fs.readFileSync(schemaPath, "utf8");
+    globalForDb.__hvadPgSchema = getDb()
+      .query(schema)
+      .then(() => undefined)
+      .catch((error: unknown) => {
+        delete globalForDb.__hvadPgSchema;
+        throw error;
+      });
+  }
+  await globalForDb.__hvadPgSchema;
+}
+
+export async function query<Row extends QueryResultRow = QueryResultRow>(
+  text: string,
+  values: readonly unknown[] = [],
+): Promise<QueryResult<Row>> {
+  await ensureSchema();
+  return getDb().query<Row>(text, [...values]);
+}
+
+export async function withTransaction<Result>(
+  operation: (client: PoolClient) => Promise<Result>,
+): Promise<Result> {
+  await ensureSchema();
+  const client = await getDb().connect();
+  try {
+    await client.query("BEGIN");
+    const result = await operation(client);
+    await client.query("COMMIT");
+    return result;
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+export async function closeDb(): Promise<void> {
+  const pool = globalForDb.__hvadPgPool;
+  if (pool) {
+    await pool.end();
+    delete globalForDb.__hvadPgPool;
+    delete globalForDb.__hvadPgSchema;
   }
 }
 

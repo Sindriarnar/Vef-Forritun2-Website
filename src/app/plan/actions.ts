@@ -1,7 +1,7 @@
 "use server";
 
 import { getAccount } from "@/lib/auth/session";
-import { getDb, toIso } from "@/lib/db";
+import { query, toIso } from "@/lib/db";
 import type { FeedItem } from "@/lib/feed-types";
 
 type Plan = Record<string, FeedItem>;
@@ -13,9 +13,11 @@ const MAX_PLAN_CHARS = 500_000;
 export async function loadPlanAction(): Promise<{ accountId: number; plan: Plan | null } | null> {
   const account = await getAccount();
   if (!account) return null;
-  const row = getDb().prepare("SELECT plan_json FROM account_plans WHERE account_id = ?").get(account.id) as
-    | { plan_json: string }
-    | undefined;
+  const result = await query<{ plan_json: string }>(
+    "SELECT plan_json FROM account_plans WHERE account_id = $1",
+    [account.id],
+  );
+  const row = result.rows[0];
   return { accountId: account.id, plan: row ? (JSON.parse(row.plan_json) as Plan) : null };
 }
 
@@ -26,10 +28,10 @@ export async function savePlanAction(plan: Plan): Promise<void> {
   if (!plan || typeof plan !== "object" || Array.isArray(plan)) return;
   const json = JSON.stringify(plan);
   if (json.length > MAX_PLAN_CHARS) return;
-  getDb()
-    .prepare(
-      `INSERT INTO account_plans (account_id, plan_json, updated_at) VALUES (?, ?, ?)
-       ON CONFLICT (account_id) DO UPDATE SET plan_json = excluded.plan_json, updated_at = excluded.updated_at`,
-    )
-    .run(account.id, json, toIso(new Date()));
+  await query(
+    `INSERT INTO account_plans (account_id, plan_json, updated_at) VALUES ($1, $2, $3)
+     ON CONFLICT (account_id) DO UPDATE
+       SET plan_json = EXCLUDED.plan_json, updated_at = EXCLUDED.updated_at`,
+    [account.id, json, toIso(new Date())],
+  );
 }

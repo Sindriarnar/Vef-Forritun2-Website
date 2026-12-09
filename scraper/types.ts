@@ -1,6 +1,6 @@
 import type { PoliteHttp } from "./lib/http";
 
-/** Must match the CHECK constraint on items.category in db/schema.sql. */
+/** Must match the CHECK constraint on items.category in db/schema.postgres.sql. */
 export type Category =
   | "movie"
   | "event"

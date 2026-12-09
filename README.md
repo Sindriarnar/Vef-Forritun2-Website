@@ -2,7 +2,7 @@
 
 Vefverkefni í Vef-forritun 2 sem safnar saman tilboðum, viðburðum og afþreyingu á Íslandi. Notendur geta fundið eitthvað að gera í dag eða á næstu dögum, vistað hugmyndir og farið áfram á upplýsingasíðu eða bókun hjá seljanda.
 
-Vefsíðan er byggð með **Next.js** og notar **SQLite** til að geyma gögn. Gögnum er safnað af vefsíðum með Node.js og Cheerio. Viðmótið er hannað fyrst fyrir síma og aðlagast stærri skjám.
+Vefsíðan er byggð með **Next.js** og notar **PostgreSQL í Supabase** til að geyma gögn. Gögnum er safnað af vefsíðum með Node.js og Cheerio. Viðmótið er hannað fyrst fyrir síma og aðlagast stærri skjám.
 
 ## Uppsetning
 
@@ -24,7 +24,9 @@ cp .env.example .env.local
 Copy-Item .env.example .env.local
 ```
 
-Safnaðu gögnum og ræstu þróunarþjóninn:
+Bættu `DATABASE_URL` í `.env.local` við PostgreSQL URI úr Supabase (**Connect → Connection string → URI**). Notaðu Direct connection þar sem IPv6 er í boði; annars má velja Session pooler. URI-ið inniheldur gagnagrunnslykilorðið og á aldrei að fara í Git eða `NEXT_PUBLIC_` breytu.
+
+Ræstu gagnasafnarann og þróunarþjóninn:
 
 ```bash
 npm run scrape
@@ -91,7 +93,7 @@ Vinnan skiptist í þrjú svið: **gögn og gagnasöfnun, forsíðu og undirsí�
 | `src/lib/map.ts` | Hópar efni eftir stað fyrir kortið. Týpur eru í `map-types.ts`. |
 | `src/lib/format.ts` | Forsníður íslenskar dagsetningar og verð án `Intl`, svo þjónn og vafri skili sama texta. |
 | `src/lib/queries.ts` | SQL-fyrirspurnir vefsíðunnar. |
-| `src/lib/db.ts` | Tengist gagnagrunninum og sér um sjálfvirkar dálkaviðbætur. |
+| `src/lib/db.ts` | Tengist Supabase PostgreSQL og tryggir að skemað sé til. |
 | `src/lib/match.ts` | Samræmir titla til að sameina sömu kvikmynd úr fleiri heimildum. |
 | `src/components/home/` | Forsíða: `Frontpage`, `PostCard` og eldri `Feed` með bíóhillu, staðalistum og hugmyndakortum. |
 | `src/components/subpages/` | `EventsView`, `PlacesMap` og `PlanView`. |
@@ -99,8 +101,9 @@ Vinnan skiptist í þrjú svið: **gögn og gagnasöfnun, forsíðu og undirsí�
 | `src/styles/` | `shared.css`, `home.css`, `events.css`, `map.css` og `plan.css`. Öll eru flutt inn í `src/app/layout.tsx`. |
 | `scraper/sources/` | Gagnasafnarar, einn fyrir hverja vefsíðu. |
 | `scraper/content/ideas.ts` | Handskrifaður hugmyndabanki. |
-| `db/schema.sql` | Töflur og SQL-sýnir. |
-| `data/hvad.db` | Staðbundinn SQLite-gagnagrunnur, undanskilinn Git. |
+| `db/schema.postgres.sql` | PostgreSQL-töflur og SQL-sýnir. |
+| `db/schema.sql` | Eldra SQLite-skema, varðveitt sem söguleg tilvísun. |
+| `data/hvad.db` | Staðbundið SQLite-afrit; ekki notað af núverandi appi og undanskilið Git. |
 
 ## Flokkun efnis
 
@@ -144,11 +147,11 @@ Hver hugmynd hefur titil, stutta lýsingu og merki, til dæmis `Frítt`, `Úti` 
 
 ## Gögn og gagnasöfnun
 
-Gögn fara úr heimildavefsíðum og hugmyndabankanum í gagnasafnara (`scraper/`), þaðan í SQLite (`data/hvad.db`) og síðan í gegnum SQL-sýnir og fyrirspurnir til Next.js-síðnanna.
+Gögn fara úr heimildavefsíðum og hugmyndabankanum í gagnasafnara (`scraper/`), þaðan í Supabase PostgreSQL og síðan í gegnum SQL-sýnir og fyrirspurnir til Next.js-síðnanna. Staðbundni SQLite-gagnagrunnurinn er varðveittur sem afrit en er ekki notaður af núverandi appi.
 
 ### Gagnagrunnur
 
-`db/schema.sql` skilgreinir töflurnar `sources`, `venues`, `items`, `occurrences` og `scrape_runs`, ásamt sýnunum `v_current_items`, `v_today`, `v_upcoming`, `v_open_soon` og `v_active_deals`. Skemað er keyrt þegar gagnagrunnurinn er opnaður og sýnir eru endurgerðir sjálfkrafa.
+`db/schema.postgres.sql` skilgreinir töflurnar `sources`, `venues`, `items`, `occurrences`, `scrape_runs` og innskráningargögnin, ásamt sýnunum `v_current_items`, `v_today`, `v_upcoming`, `v_open_soon` og `v_active_deals`. Skemað er tryggt þegar appið eða gagnasafnarinn tengist. `db/schema.sql` er varðveitt söguleg útgáfa af SQLite-skema verkefnisins.
 
 `v_current_items` birtir aðeins atriði sem sáust í síðustu vel heppnuðu söfnun viðkomandi heimildar. Ef atriði hverfur af upprunasíðu hverfur það því úr birtingu eftir næstu heppnuðu söfnun. Misheppnuð söfnun felur ekkert.
 
@@ -199,14 +202,13 @@ Staði sem birta aðeins vikulega opnunartíma má bæta við í `scraper/source
 
 ### Breytingar á skema
 
-`CREATE TABLE IF NOT EXISTS` breytir ekki töflum sem eru þegar til. Þegar dálki er bætt við þarf því að bæta honum í `ADDED_COLUMNS` í `src/lib/db.ts` svo eldri gagnagrunnar uppfærist. Þannig var meðal annars `min_age` og `audience` bætt við.
-
-Annar kostur er að eyða staðbundna gagnagrunninum `data/hvad.db` og keyra `npm run scrape` aftur. Það endurskapar gögnin og eyðir fyrri staðbundnum gagnagrunnsfærslum.
+`CREATE TABLE IF NOT EXISTS` breytir ekki töflum sem eru þegar til. Þegar dálki er bætt við þarf því einnig að bæta við skýru, endurkeyranlegu `ALTER TABLE` skrefi í `db/schema.postgres.sql`. Sýnir eru skilgreindar aftur þegar skemað er tryggt.
 
 ## Stillingar og Git
 
 - `.env.example` er sniðmát í Git og á aðeins að innihalda staðgengilsgildi.
 - `.env.local` geymir raunveruleg staðbundin gildi, til dæmis API-lykla, og er undanskilin Git.
+- `DATABASE_URL` er PostgreSQL-tengistrengur Supabase og inniheldur leynilegt gagnagrunnslykilorð.
 - Hægt er að senda Geoapify-lykil beint með `npm run geocode:events -- --api-key "LYKILL"` í stað þess að setja hann í `.env.local`. Skipanalínulyklar geta vistast í skipanasögu; `.env.local` er öruggari kostur fyrir endurtekna notkun.
 - `.gitignore` undanskilur `.env*` nema `.env.example`, auk `node_modules/`, `.next/`, gagnagrunnsskráa í `data/`, annála og ritilstillinga.
 - Umhverfisbreytur án `NEXT_PUBLIC_` eru ætlaðar þjóninum. Leynigildi mega aldrei fara í breytur með `NEXT_PUBLIC_`, því þær geta borist í vafrann.
