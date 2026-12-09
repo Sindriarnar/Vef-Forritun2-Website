@@ -4,7 +4,9 @@ Vefverkefni í Vef-forritun 2 sem safnar saman tilboðum, viðburðum og afþrey
 
 Vefsíðan er byggð með **Next.js** og notar **SQLite** til að geyma gögn. Gögnum er safnað af vefsíðum með Node.js og Cheerio. Viðmótið er hannað fyrst fyrir síma og aðlagast stærri skjám.
 
+
 ## Uppsetning
+
 
 **Forsendur:** Node.js 22 eða nýrra og npm.
 
@@ -295,3 +297,4 @@ Númerin vísa í röð myndanna tíu sem fylgdu upphaflegri hugmyndavinnu.
 | 8 | Nærmynd af valmynd 1.2 með Random og Kort. |
 | 9 | Víðara yfirlit yfir skissurnar, meðal annars happy hour-gluggann. |
 | 10 / `homepage.png` | Nærmynd af forsíðu 1; grunnur HTML-frumgerðarinnar. |
+
